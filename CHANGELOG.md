@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.6.0] - 2026-11-30
+
+### Added
+- Settings › Site edits the published name, icon, description, and related fields. The fields stay closed until a write key is entered, so a visitor cannot change them. Saving commits `site.config.json` with a GitHub token. The form asks for a fine-grained token that can write only this repository. The same token as `STARS_TOKEN` can also save, and the form says that token can change every repository it can reach. The token stays in the browser tab and is never written into the site, so a visitor without it cannot publish a change. After a save, the notice says sync and deploy run again, how long that has taken with the cache in place, and that a failed run leaves the new values in the repository while the published site stays as it is.
+
+### Changed
+- The site icon is the original `logo.png` again. The constellation mark and its Apple touch icon are removed.
+
+### Fixed
+- Settings › Site applies the publish result to the form that is on the page when the request finishes, so a redraw during the write no longer leaves Save stuck on “Writing…”. A chosen icon survives that redraw, and edits made while the request is in flight stay in the form.
+- `repository` in `site.config.json` ships empty. A fork fills in its own `owner/name` once. Saving does not default to the upstream repository.
+- Icon uploads are capped at 1 MB. A GitHub 422 is a write failure, and only a 409 is a conflict.
+- The site form edits the values stored in `site.config.json`. A field owned by a `SITE_*` variable is locked, and the saved notice says that field still shows the variable after deploy.
+
 ## [2.5.0] - 2026-11-28
 
 ### Added

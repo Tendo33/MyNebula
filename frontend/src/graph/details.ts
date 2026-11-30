@@ -1,6 +1,7 @@
 import { avatarUrl, html, type Raw } from '../html';
 import { t } from '../i18n';
 import { icon } from '../icons';
+import { formatDate } from '../pages/common';
 import { href } from '../router';
 import { detailTopicLabels, normalizeTag } from '../search';
 import { store } from '../store';
@@ -212,6 +213,9 @@ export const renderDetails = (node: GraphNode, state: DetailsState): Raw => {
                   )
                 : lists.map((list) => list.name).join(' · ')
             }</dd></div>`
+          : ''}
+        ${node.last_commit_time
+          ? html`<div><dt>${t('repoDetails.updated')}</dt><dd class="tabular"><time datetime="${node.last_commit_time}">${formatDate(node.last_commit_time)}</time></dd></div>`
           : ''}
       </dl>
       <p class="details-summary">${summary || t('repoDetails.no_ai_summary')}</p>

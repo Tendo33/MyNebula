@@ -1,6 +1,6 @@
-import site from 'virtual:site-config';
+import site, { siteFile, siteOverrides } from 'virtual:site-config';
 
-export { site };
+export { site, siteFile, siteOverrides };
 
 /** Resolve a configured icon or image path against the site base (works under any Pages sub-path). */
 export const siteAsset = (path: string): string =>

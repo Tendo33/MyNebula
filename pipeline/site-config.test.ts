@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { resolveSiteConfig } from '../site-config.ts';
+import { resolveSiteConfig, siteOverrideKeys } from '../site-config.ts';
 
 describe('resolveSiteConfig', () => {
   it('builds a complete config from empty input', () => {
@@ -7,12 +7,13 @@ describe('resolveSiteConfig', () => {
       name: 'MyNebula',
       tagline: 'Your GitHub stars as a living semantic graph',
       description: 'Your GitHub stars as a living semantic graph',
-      icon: 'mark.svg',
-      appleIcon: 'apple-touch-icon.png',
+      icon: 'logo.png',
+      appleIcon: 'logo.png',
       ogImage: 'logo.png',
       themeColor: '#fafafa',
       defaultLanguage: 'auto',
       url: '',
+      repository: '',
     });
   });
 
@@ -26,6 +27,11 @@ describe('resolveSiteConfig', () => {
     expect(site.description).toBe('Your GitHub stars as a living semantic graph');
     expect(site.defaultLanguage).toBe('zh');
     expect(site.url).toBe('https://sam.example/');
+  });
+
+  it('lists only the keys with a non-empty SITE_* variable', () => {
+    expect(siteOverrideKeys({ SITE_NAME: '  From env  ', SITE_ICON: '   ', SITE_URL: 'https://example.test' })).toEqual(['name', 'url']);
+    expect(siteOverrideKeys({})).toEqual([]);
   });
 
   it('lets SITE_* variables override the file and ignores blank ones', () => {

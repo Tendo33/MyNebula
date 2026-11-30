@@ -30,8 +30,8 @@ Connections, not folders: semantic similarity links decide both the layout and t
 
 ## Capabilities and Constraints
 
-- Pages: Graph (home), Data (sortable, filterable table), Settings (appearance, data snapshot, sync instructions). English and Chinese UI; light, dark, and system themes.
-- Static only: no server, no login, no write actions in the browser. Syncing, re-summarizing, and regrouping happen in the pipeline (`--full`, `--recluster`, `--llm-names`, `--max-clusters`).
+- Pages: Graph (home), Data (sortable, filterable table), Settings (appearance, site identity, data snapshot, sync instructions). English and Chinese UI; light, dark, and system themes.
+- Static only: no server, no login. The browser writes site identity only, from Settings, with a token the owner pastes. Syncing, re-summarizing, and regrouping happen in the pipeline (`--full`, `--recluster`, `--llm-names`, `--max-clusters`). A site-identity save commits the file and starts that same sync and deploy.
 - One TypeScript package on Node 24; the pipeline has no runtime dependencies and must stay incremental, so only new or changed repositories reach paid APIs.
 - Terminology: "groups" (clusters) are Louvain communities of the similarity graph; "links" are similarity edges; "star lists" are the owner's GitHub lists.
 - Search is keyword-based; there is no semantic query search in a static build.

@@ -76,5 +76,7 @@ export interface SiteConfig {
   defaultLanguage: 'auto' | 'en' | 'zh';
   /** Public URL of the deployed site. When set, social metadata uses absolute URLs. */
   url: string;
+  /** `owner/name` Settings commits to. Empty in the repo so a fork does not inherit the upstream target. */
+  repository: string;
 }
 

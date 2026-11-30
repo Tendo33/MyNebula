@@ -8,7 +8,7 @@
 - `data/cache.json.gz` 保存状态，**重跑必须增量**：只有新仓库和内容变化的仓库才能打付费 API。评分输入没变时复用边与分组，但 `graph.json` 仍会重写。
 - 只有 `GITHUB_TOKEN` 是必需的。没有 embedding key 时按 topics、star 列表和语言连边；没有 LLM key 时不调用对话模型。拿不到向量的仓库留在图里，不剔除。
 - `frontend/`：Vite + 原生 TypeScript + d3-force。Graph（首页）、Data、Settings 与 Cmd/Ctrl+K 面板，hash 路由以便任意静态托管。画布在 `frontend/src/graph/canvas.ts`：边上的力模拟跑至稳定后转为绘制的漂移（隐藏标签页暂停，减弱动效时关闭），拖拽会把漂移写回布局并重新加热。配色与可见性是 `graph/style.ts` 里的纯函数。
-- `site.config.json`（仓库根）：fork 可改的站点名称、图标、描述、主题色、默认语言与公开 URL。`vite.config.ts` 在构建时把它注入 `index.html` 与 `virtual:site-config`；`SITE_*` 环境变量优先。运行时通过 `frontend/src/site.ts` 读取，不要在组件里硬编码产品名。
+- `site.config.json`（仓库根）：fork 可改的站点名称、图标、描述、主题色、默认语言、公开 URL 与 `repository`（`owner/name`）。`repository` 在文件里留空，fork 不会默认写回上游；主人在设置页填上自己的 `owner/name` 再保存。`vite.config.ts` 在构建时把它注入 `index.html` 与 `virtual:site-config`；非空的 `SITE_*` 环境变量优先。设置页改的是文件里的值，被变量盖住的字段会锁定。运行时通过 `frontend/src/site.ts` 读取，不要在组件里硬编码产品名。设置页「站点」在写入钥匙为空时锁住其余字段。钥匙填上之后，用浏览器里的写入 token 把这份文件提交回 `main`。推荐 fine-grained、只给这个仓库 Contents 写权限的 token；和 `STARS_TOKEN` 相同的那枚也能用，但那枚能改它够得到的所有仓库。token 只留在当前标签页，不进仓库、不进构建产物。保存会再触发整条同步和部署。图标上传上限 1 MB。
 - `.github/workflows/pages.yml` 每天跑一次 sync 并部署到 Pages。
 
 ## 规则

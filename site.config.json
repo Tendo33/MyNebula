@@ -2,10 +2,11 @@
   "name": "MyNebula",
   "tagline": "Your GitHub stars as a living semantic graph",
   "description": "A live map of your GitHub stars: related repositories pull together, so you explore by connection instead of scrolling a list.",
-  "icon": "mark.svg",
-  "appleIcon": "apple-touch-icon.png",
+  "icon": "logo.png",
+  "appleIcon": "logo.png",
   "ogImage": "logo.png",
   "themeColor": "#fafafa",
   "defaultLanguage": "auto",
-  "url": ""
+  "url": "",
+  "repository": ""
 }

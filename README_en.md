@@ -71,7 +71,7 @@ MyNebula 读取你的 GitHub 星标，为每个仓库写一段简短摘要，并
 
 **隐私**：发布出去的站点是公开的，包括你星标仓库的摘要。如果要私有，可以把 `frontend/dist` 部署在 Cloudflare Access 之类的访问控制后面。任何静态托管都能用，构建产物使用相对路径和 hash 路由。
 
-**改成你自己的**：[site.config.json](site.config.json) 里是站点名称、标语、描述、图标、主题色、默认语言和公开地址。在 fork 里改完，下次构建就会更新顶栏名称、标签页标题、favicon 和分享卡片。自己的图标放进 `frontend/public/`，把 `icon` 写成文件名（`appleIcon` 是 180px 主屏图标）；`ogImage` 是分享图，`url` 填部署后的地址，社交元数据就会用绝对链接。每项也可以用 Actions Variables 覆盖（`SITE_NAME`、`SITE_TAGLINE`、`SITE_DESCRIPTION`、`SITE_ICON`、`SITE_APPLE_ICON`、`SITE_OG_IMAGE`、`SITE_THEME_COLOR`、`SITE_DEFAULT_LANGUAGE`、`SITE_URL`），优先级高于文件。语言留 `auto` 时跟随访客浏览器，也可以强制首次访问用 `en` 或 `zh`。
+**改成你自己的**：[site.config.json](site.config.json) 里是站点名称、标语、描述、图标、主题色、默认语言、公开地址和 `repository`。部署后的站点在**设置 › 站点**里改的是文件里的值。`repository` 留空：先填上你的 fork，写成 `owner/name`，保存会写入这个仓库。写入钥匙空着时，其余字段不能改。保存时要填一把只写这个仓库的 GitHub token：fine-grained，只给这个仓库的 Contents 写权限。它只留在浏览器标签页里。没有这把钥匙，表单发不出去，访客改不了站点。贴上和 `STARS_TOKEN` 相同的那枚也能保存，那枚能改它够得到的所有仓库。这次保存会再跑一遍同步和部署。缓存还在时，最近大约一两分钟；前面有一轮在跑就排在后面。这一轮失败时，仓库里已是新内容，已发布的站点保持原样，直到下一次成功的同步。也可以直接在 fork 里改文件，下次构建就会更新顶栏名称、标签页标题、favicon 和分享卡片。自己的图标放进 `frontend/public/`，把 `icon` 写成文件名（`appleIcon` 是 180px 主屏图标）；`ogImage` 是分享图，`url` 填部署后的地址，社交元数据就会用绝对链接。从设置页上传的图标最大 1 MB。每项也可以用 Actions Variables 覆盖（`SITE_NAME`、`SITE_TAGLINE`、`SITE_DESCRIPTION`、`SITE_ICON`、`SITE_APPLE_ICON`、`SITE_OG_IMAGE`、`SITE_THEME_COLOR`、`SITE_DEFAULT_LANGUAGE`、`SITE_URL`、`SITE_REPOSITORY`），优先级高于文件。设了变量的字段在设置页里锁定，构建仍用变量。语言留 `auto` 时跟随访客浏览器，也可以强制首次访问用 `en` 或 `zh`。
 
 ## 配置
 

@@ -1,5 +1,6 @@
 import { html, onAction } from '../html';
 import { getLang, setLang, t } from '../i18n';
+import { applySiteGate, rememberSiteDraft, rememberSiteFile, renderSiteSection, restoreSiteFile, submitSiteForm } from './siteForm';
 import { store } from '../store';
 import { getTheme, setTheme, type ThemePreference } from '../theme';
 
@@ -41,6 +42,8 @@ export const mountSettings = (root: HTMLElement): (() => void) => {
       </div>
       </section>
 
+      ${renderSiteSection()}
+
       <section class="settings-section">
       <h2>${t('settings.data')}</h2>
       <div>
@@ -62,6 +65,7 @@ export const mountSettings = (root: HTMLElement): (() => void) => {
       </div>
       </section>
     </div>`.value;
+    restoreSiteFile(root);
     const pending = restoreSettingsFocus;
     restoreSettingsFocus = null;
     if (!pending) return;
@@ -88,7 +92,32 @@ export const mountSettings = (root: HTMLElement): (() => void) => {
       store.updateSettings({ [key]: !store.settings[key] });
       button.setAttribute('aria-checked', String(store.settings[key]));
     },
+    'show-token': (button) => {
+      const input = root.querySelector<HTMLInputElement>('#site-token');
+      if (!input) return;
+      const show = input.type === 'password';
+      input.type = show ? 'text' : 'password';
+      button.setAttribute('aria-pressed', String(show));
+      button.textContent = t(show ? 'settings.site_hide_token' : 'settings.site_show_token');
+    },
   });
+  const onSubmit = (event: Event) => {
+    const form = event.target;
+    if (!(form instanceof HTMLFormElement) || form.id !== 'site-form' || !root.contains(form)) return;
+    event.preventDefault();
+    void submitSiteForm(form);
+  };
+  const onInput = (event: Event) => {
+    const form = root.querySelector<HTMLFormElement>('#site-form');
+    if (!form || !form.contains(event.target as Node)) return;
+    if (event.target instanceof HTMLInputElement && event.target.type === 'file') rememberSiteFile(event.target.files?.[0] ?? null);
+    const token = root.querySelector<HTMLInputElement>('#site-token')?.value ?? '';
+    rememberSiteDraft(form, token);
+    applySiteGate(form);
+    if (event.target instanceof HTMLElement) event.target.removeAttribute('aria-invalid');
+  };
+  root.addEventListener('submit', onSubmit);
+  root.addEventListener('input', onInput);
   const onKey = (event: KeyboardEvent) => {
     if ((event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') || event.altKey || event.metaKey || event.ctrlKey) return;
     const active = document.activeElement;
@@ -106,5 +135,7 @@ export const mountSettings = (root: HTMLElement): (() => void) => {
     unsubscribe();
     offClick();
     root.removeEventListener('keydown', onKey);
+    root.removeEventListener('submit', onSubmit);
+    root.removeEventListener('input', onInput);
   };
 };
