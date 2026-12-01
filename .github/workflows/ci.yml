@@ -21,6 +21,12 @@ jobs:
           node-version: 24
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      - name: Ban unexplained type and lint suppressions
+        run: |
+          if grep -rnE '@ts-(ignore|nocheck)|eslint-disable' frontend/src pipeline site-config.ts; then
+            echo "::error::Fix the type or lint error instead of suppressing it."
+            exit 1
+          fi
       - run: pnpm lint
       - run: pnpm test
       - run: pnpm build
