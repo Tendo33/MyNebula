@@ -17,14 +17,17 @@ import {
   LINK_STYLE,
   UNFOCUSED_NODE_ALPHA,
   buildOverviewLinks,
+  canvasTheme,
   classifyLink,
   convexHull,
   focusClusterId,
+  hexAlpha,
   nodeColor,
   nodeDimmed,
   nodeRadius,
   showClusterHue,
   showLabel,
+  type CanvasTheme,
   type FocusContext,
   type LinkContext,
 } from './style';
@@ -35,11 +38,9 @@ const sameIds = (left: ReadonlySet<number>, right: ReadonlySet<number>): boolean
   return true;
 };
 
-const FONT = 'Geist, system-ui, sans-serif';
+const FONT = "'Geist', system-ui, -apple-system, 'PingFang SC', 'Microsoft YaHei', sans-serif";
 const FIT_PADDING = 80;
 const FOCUS_ZOOM = 1.6;
-/** Below this zoom, neighbour labels would collide; only the focused node is labelled. */
-const NEIGHBOR_LABEL_ZOOM = 2.2;
 const MIN_ZOOM = 0.05;
 const MAX_ZOOM = 12;
 /** Let avatars start loading before the burst so it is not drawn as grey dots. */
@@ -173,6 +174,8 @@ export class GraphCanvas {
   /** Link strokes depend on focus, not on the drift, so they can be reused between frames. */
   private linkStylesReady = false;
   private paintedLinks: SimLink[] = [];
+  /** Cached resting hulls & centroids once layout settles (invalidated on visible/layout changes). */
+  private hullCache: { id: number; name: string; color: string; hull: { x: number; y: number }[]; cx: number; cy: number; count: number }[] | null = null;
   /** True once the force simulation has cooled. Drift is then a draw offset. */
   private settled = false;
   private coasting = false;
@@ -212,13 +215,9 @@ export class GraphCanvas {
     | null = null;
   private resizeObserver: ResizeObserver;
   private reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-  /** Theme-dependent ink for labels, the hover ring, and the avatar hairline (refreshed per frame). */
-  private ink: { labelBg: string; labelText: string; hover: string; ring: string } = {
-    labelBg: COLORS.LABEL_BG,
-    labelText: COLORS.LABEL_TEXT,
-    hover: COLORS.NODE_HOVER,
-    ring: 'rgba(0, 0, 0, 0.08)',
-  };
+  private isDark = false;
+  /** Theme-dependent canvas palette (refreshed per frame). */
+  private theme: CanvasTheme = canvasTheme(false);
 
   private host: HTMLElement;
   private callbacks: { onSelect: (id: number | null) => void; onHover: (id: number | null) => void };
@@ -296,6 +295,7 @@ export class GraphCanvas {
       }));
     this.overview = buildOverviewLinks(this.links);
     this.linkStylesReady = false;
+    this.hullCache = null;
     this.userInteracted = false;
     this.pendingFocus = null;
     this.bursting = !this.reduceMotion && this.nodes.length > 0;
@@ -355,6 +355,7 @@ export class GraphCanvas {
         node.vy = 0;
       }
       this.settled = true;
+      this.hullCache = null;
       this.coastT0 = this.motionTime();
       this.coasting = !this.reduceMotion && this.nodes.length > 0 && !document.hidden;
       // The camera stops following at FOLLOW_MS; settle it on the finished layout
@@ -385,7 +386,10 @@ export class GraphCanvas {
     if (!paint && !hqChanged) return;
     const enableHq = hqChanged && view.hqRendering;
     this.view = view;
-    if (paint) this.linkStylesReady = false;
+    if (paint) {
+      this.linkStylesReady = false;
+      this.hullCache = null;
+    }
     if (enableHq) this.preloadAvatars();
     this.requestDraw();
   }
@@ -446,6 +450,29 @@ export class GraphCanvas {
       target.k = maxZoom;
     }
     this.animateTo(target, duration);
+  }
+
+  /** Zoom around the stage centre (used by viewport toolbar buttons). */
+  zoomBy(factor: number): void {
+    this.measure();
+    if (!this.width || !this.height) return;
+    this.takeOverViewport();
+    const k = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, this.transform.k * factor));
+    const ratio = k / this.transform.k;
+    const cx = this.width / 2;
+    const cy = this.height / 2;
+    this.animateTo(
+      { k, x: cx - (cx - this.transform.x) * ratio, y: cy - (cy - this.transform.y) * ratio },
+      this.reduceMotion ? 0 : 220,
+    );
+  }
+
+  /** Re-centre and fit all nodes inside the stage. */
+  resetView(): void {
+    this.measure();
+    if (!this.width || !this.height) return;
+    this.takeOverViewport();
+    this.fitTo(this.reduceMotion ? 0 : 320);
   }
 
   private animateTo(to: Transform, duration: number): void {
@@ -638,6 +665,7 @@ export class GraphCanvas {
         // before the forces run, or the node jumps by the current sway.
         this.bakeDrift();
         this.settled = false;
+        this.hullCache = null;
         if (this.reduceMotion) this.sim?.stop();
         // A settled sim sits under alphaMin. Restarting alone climbs toward 0.3
         // from nearly zero, so the neighbours barely follow the pointer.
@@ -669,6 +697,7 @@ export class GraphCanvas {
         for (let i = 0; i < 60; i += 1) this.sim?.tick();
         this.sim?.alphaTarget(0);
         this.settled = true;
+      this.hullCache = null;
         this.coasting = false;
         this.requestDraw();
       }
@@ -809,9 +838,11 @@ export class GraphCanvas {
     }
 
     const dark = document.documentElement.classList.contains('dark');
-    this.ink = dark
-      ? { labelBg: 'rgba(17, 17, 17, 0.92)', labelText: '#ededed', hover: '#ededed', ring: 'rgba(255, 255, 255, 0.1)' }
-      : { labelBg: COLORS.LABEL_BG, labelText: COLORS.LABEL_TEXT, hover: COLORS.NODE_HOVER, ring: 'rgba(0, 0, 0, 0.08)' };
+    if (dark !== this.isDark) {
+      this.isDark = dark;
+      this.linkStylesReady = false;
+    }
+    this.theme = canvasTheme(dark);
 
     const { ctx, transform: tf } = this;
     ctx.setTransform(1, 0, 0, 1, 0, 0);
@@ -846,14 +877,19 @@ export class GraphCanvas {
       node.drawX = x;
       node.drawY = y;
     }
-    this.drawHulls(focus, tf.k);
+    const clusterAnchors = this.drawHulls(focus, tf.k);
     this.drawLinks({ ...focus, showTrajectories: this.view.showTrajectories, clusterOf: this.clusterOf }, view);
     const emphasized: SimNode[] = [];
+    const labelCandidates: SimNode[] = [];
     for (const node of this.nodes) {
-      if (node.id === focus.selectedId || node.id === hover?.id) emphasized.push(node);
+      const isEmph = node.id === focus.selectedId || node.id === hover?.id;
+      if (showLabel(node.id, focus)) labelCandidates.push(node);
+      if (isEmph) emphasized.push(node);
       else this.drawNode(node, focus, tf.k, view);
     }
     emphasized.forEach((node) => this.drawNode(node, focus, tf.k, view));
+    this.drawClusterLabels(clusterAnchors, focus, tf.k);
+    this.drawNodeLabels(labelCandidates, focus, tf.k, view);
     if (this.coasting) this.requestDraw(false);
   };
 
@@ -864,43 +900,235 @@ export class GraphCanvas {
     return 1;
   }
 
-  private drawHulls(focus: FocusContext, scale: number): void {
-    const clusterId = focusClusterId(focus);
-    const cluster = clusterId == null ? undefined : this.clusters.get(clusterId);
-    if (!cluster) return;
-    const members = this.nodes.filter((n) => n.cluster_id === clusterId && focus.visible.has(n.id));
-    if (members.length < 3) return;
-    const placed = members.map((n) => ({ x: n.drawX!, y: n.drawY! }));
-    const hull = convexHull(placed);
-    if (hull.length < 3) return;
+  /** Trace a smoothly rounded, outwardly padded polygon around convex hull vertices. */
+  private traceSmoothHull(hull: { x: number; y: number }[], pad: number): void {
     const { ctx } = this;
+    const cx = hull.reduce((sum, p) => sum + p.x, 0) / hull.length;
+    const cy = hull.reduce((sum, p) => sum + p.y, 0) / hull.length;
+    const padded = hull.map((p) => {
+      const dx = p.x - cx;
+      const dy = p.y - cy;
+      const dist = Math.hypot(dx, dy) || 1;
+      return { x: p.x + (dx / dist) * pad, y: p.y + (dy / dist) * pad };
+    });
     ctx.beginPath();
-    hull.forEach((p, i) => (i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y)));
+    const n = padded.length;
+    const startX = (padded[n - 1].x + padded[0].x) / 2;
+    const startY = (padded[n - 1].y + padded[0].y) / 2;
+    ctx.moveTo(startX, startY);
+    for (let i = 0; i < n; i += 1) {
+      const curr = padded[i];
+      const next = padded[(i + 1) % n];
+      ctx.quadraticCurveTo(curr.x, curr.y, (curr.x + next.x) / 2, (curr.y + next.y) / 2);
+    }
     ctx.closePath();
-    ctx.fillStyle = `${cluster.color}10`;
-    ctx.fill();
-    ctx.strokeStyle = `${cluster.color}30`;
-    ctx.lineWidth = 1 / scale;
-    ctx.stroke();
-    if (scale > 0.5 && cluster.name) {
+  }
+
+  private computeClusterHulls(visible: ReadonlySet<number>) {
+    const groups = new Map<number, SimNode[]>();
+    for (const node of this.nodes) {
+      if (node.cluster_id == null || !visible.has(node.id)) continue;
+      let list = groups.get(node.cluster_id);
+      if (!list) {
+        list = [];
+        groups.set(node.cluster_id, list);
+      }
+      list.push(node);
+    }
+    const out: { id: number; name: string; color: string; hull: { x: number; y: number }[]; cx: number; cy: number; count: number }[] = [];
+    for (const [clusterId, members] of groups) {
+      const cluster = this.clusters.get(clusterId);
+      if (!cluster || members.length < 3) continue;
+      const placed = members.map((n) => ({ x: this.settled ? n.x! : n.drawX!, y: this.settled ? n.y! : n.drawY! }));
+      const hull = convexHull(placed);
+      if (hull.length < 3) continue;
       const cx = placed.reduce((s, p) => s + p.x, 0) / placed.length;
       const cy = placed.reduce((s, p) => s + p.y, 0) / placed.length;
-      ctx.font = `600 ${Math.max(14 / scale, 10)}px ${FONT}`;
-      ctx.fillStyle = `${cluster.color}60`;
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillText(cluster.name, cx, cy);
+      out.push({ id: clusterId, name: cluster.name, color: cluster.color, hull, cx, cy, count: members.length });
     }
+    return out;
+  }
+
+  private drawHulls(
+    focus: FocusContext,
+    scale: number,
+  ): { id: number; name: string; color: string; x: number; y: number; count: number; focused: boolean }[] {
+    const anchors: { id: number; name: string; color: string; x: number; y: number; count: number; focused: boolean }[] = [];
+    const focusedCluster = focusClusterId(focus);
+    const hasSelection = focus.selectedId !== undefined;
+
+    if (hasSelection && focusedCluster == null) return anchors;
+
+    const hulls = this.settled
+      ? (this.hullCache ??= this.computeClusterHulls(focus.visible))
+      : this.computeClusterHulls(focus.visible);
+
+    const { ctx } = this;
+    for (const item of hulls) {
+      const isFocused = focusedCluster === item.id;
+      if (focusedCluster != null && !isFocused) continue;
+
+      const pad = 16 / Math.max(scale, 0.5);
+      this.traceSmoothHull(item.hull, pad);
+      const fillAlpha = isFocused ? this.theme.hullFocusFillAlpha : this.theme.hullRestFillAlpha;
+      const strokeAlpha = isFocused ? this.theme.hullFocusStrokeAlpha : this.theme.hullRestStrokeAlpha;
+      ctx.fillStyle = hexAlpha(item.color, fillAlpha);
+      ctx.fill();
+      ctx.strokeStyle = hexAlpha(item.color, strokeAlpha);
+      ctx.lineWidth = (isFocused ? 1.5 : 1) / scale;
+      ctx.stroke();
+
+      if (item.name) {
+        anchors.push({ id: item.id, name: item.name, color: item.color, x: item.cx, y: item.cy, count: item.count, focused: isFocused });
+      }
+    }
+    return anchors;
+  }
+
+  private roundRectPath(x: number, y: number, w: number, h: number, r: number): void {
+    const { ctx } = this;
+    const rad = Math.min(r, w / 2, h / 2);
+    ctx.beginPath();
+    ctx.moveTo(x + rad, y);
+    ctx.arcTo(x + w, y, x + w, y + h, rad);
+    ctx.arcTo(x + w, y + h, x, y + h, rad);
+    ctx.arcTo(x, y + h, x, y, rad);
+    ctx.arcTo(x, y, x + w, y, rad);
+    ctx.closePath();
+  }
+
+  /** Draw collision-culled cluster pills at cluster centroids so the semantic map reads at a glance. */
+  private drawClusterLabels(
+    anchors: { id: number; name: string; color: string; x: number; y: number; count: number; focused: boolean }[],
+    focus: FocusContext,
+    scale: number,
+  ): void {
+    if (!anchors.length || focus.selectedId !== undefined) return;
+    // Fade resting overview pills smoothly once zoomed deep into individual nodes.
+    const focusedHover = focusClusterId(focus) != null;
+    if (!focusedHover && scale > 2.1) return;
+    const zoomFade = focusedHover ? 1 : scale > 1.5 ? Math.max(0, 1 - (scale - 1.5) / 0.6) : 1;
+    if (zoomFade <= 0.02) return;
+
+    const { ctx } = this;
+    const ordered = [...anchors].sort((a, b) => Number(b.focused) - Number(a.focused) || b.count - a.count);
+    const boxes: { x0: number; y0: number; x1: number; y1: number }[] = [];
+    // Keep pill typography constant in CSS pixels (~11.5px) across all zoom levels.
+    const fontPx = 11.5 / scale;
+    const dotR = 3 / scale;
+    const gap = 5 / scale;
+    const padX = 7 / scale;
+    const padY = 4 / scale;
+    const margin = 4 / scale;
+    const maxChars = 16;
+
+    ctx.save();
+    ctx.font = `500 ${fontPx}px ${FONT}`;
+    ctx.textBaseline = 'middle';
+    ctx.textAlign = 'left';
+
+    for (const anchor of ordered) {
+      const label = anchor.name.length > maxChars ? `${anchor.name.slice(0, maxChars - 1)}…` : anchor.name;
+      const textW = ctx.measureText(label).width;
+      const boxW = padX * 2 + dotR * 2 + gap + textW;
+      const boxH = fontPx + padY * 2;
+      const x0 = anchor.x - boxW / 2;
+      const y0 = anchor.y - boxH / 2;
+      const rect = { x0: x0 - margin, y0: y0 - margin, x1: x0 + boxW + margin, y1: y0 + boxH + margin };
+      if (!anchor.focused && boxes.some((b) => rect.x0 < b.x1 && rect.x1 > b.x0 && rect.y0 < b.y1 && rect.y1 > b.y0)) {
+        continue;
+      }
+      boxes.push(rect);
+
+      ctx.globalAlpha = anchor.focused ? 0.98 : 0.88 * zoomFade;
+      this.roundRectPath(x0, y0, boxW, boxH, 6 / scale);
+      ctx.fillStyle = anchor.focused ? this.theme.labelBg : this.theme.clusterPillBg;
+      ctx.fill();
+      ctx.strokeStyle = anchor.focused ? hexAlpha(anchor.color, 0.55) : this.theme.clusterPillBorder;
+      ctx.lineWidth = 1 / scale;
+      ctx.stroke();
+
+      ctx.beginPath();
+      ctx.arc(x0 + padX + dotR, anchor.y, dotR, 0, Math.PI * 2);
+      ctx.fillStyle = anchor.color;
+      ctx.fill();
+
+      ctx.fillStyle = anchor.focused ? this.theme.labelText : this.theme.clusterPillText;
+      ctx.fillText(label, x0 + padX + dotR * 2 + gap, anchor.y + 0.5 / scale);
+    }
+    ctx.restore();
+  }
+
+  /** Draw rounded pill labels for focused node and up to 16 non-overlapping visible neighbours. */
+  private drawNodeLabels(candidates: SimNode[], focus: FocusContext, scale: number, view: WorldView): void {
+    if (!candidates.length) return;
+    const { ctx } = this;
+    const ordered = [...candidates]
+      .sort((a, b) => {
+        const pa = a.id === focus.selectedId ? 3 : a.id === focus.hover?.id ? 2 : 1;
+        const pb = b.id === focus.selectedId ? 3 : b.id === focus.hover?.id ? 2 : 1;
+        return pb - pa || b.radius - a.radius;
+      })
+      .slice(0, 18);
+    const placed: { x0: number; y0: number; x1: number; y1: number }[] = [];
+    const fontSize = Math.max(11 / scale, 8.5);
+    const padX = 5 / scale;
+    const padY = 2.5 / scale;
+    const margin = 3 / scale;
+
+    ctx.save();
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+
+    for (const node of ordered) {
+      const isPrimary = node.id === focus.selectedId || node.id === focus.hover?.id;
+      const x = node.drawX!;
+      const y = node.drawY!;
+      if (!this.onScreen(x, y, node.radius + fontSize * 8, view)) continue;
+
+      ctx.font = `${isPrimary ? 600 : 500} ${fontSize}px ${FONT}`;
+      const textWidth = ctx.measureText(node.name).width;
+      const boxW = textWidth + padX * 2;
+      const boxH = fontSize + padY * 2;
+      const bx = x - boxW / 2;
+      const by = y + node.radius + 4 / scale;
+      const rect = { x0: bx - margin, y0: by - margin, x1: bx + boxW + margin, y1: by + boxH + margin };
+
+      if (!isPrimary && placed.some((b) => rect.x0 < b.x1 && rect.x1 > b.x0 && rect.y0 < b.y1 && rect.y1 > b.y0)) {
+        continue;
+      }
+      placed.push(rect);
+
+      ctx.globalAlpha = isPrimary ? 1 : Math.min(0.95, node.fade);
+      this.roundRectPath(bx, by, boxW, boxH, 4 / scale);
+      ctx.fillStyle = this.theme.labelBg;
+      ctx.fill();
+      ctx.strokeStyle = isPrimary ? hexAlpha(this.theme.selected, 0.45) : this.theme.labelBorder;
+      ctx.lineWidth = 1 / scale;
+      ctx.stroke();
+
+      ctx.fillStyle = this.theme.labelText;
+      ctx.fillText(node.name, x, by + boxH / 2 + 0.5 / scale);
+    }
+    ctx.restore();
   }
 
   private drawLinks(context: LinkContext, view: WorldView): void {
     const { ctx } = this;
     if (!this.linkStylesReady) {
+      const linkColor: Record<keyof typeof LINK_STYLE, string> = {
+        hidden: COLORS.TRANSPARENT,
+        ghost: this.theme.ghostLink,
+        active: this.theme.linkActive,
+        default: this.theme.linkDefault,
+        dim: this.theme.linkDim,
+      };
       this.paintedLinks = [];
       for (const link of this.links) {
         const kind = classifyLink(link, context, this.overview.has(link));
-        link.stroke = LINK_STYLE[kind];
-        if (link.stroke?.width) this.paintedLinks.push(link);
+        const base = LINK_STYLE[kind];
+        link.stroke = { color: linkColor[kind], width: base.width };
+        if (link.stroke.width) this.paintedLinks.push(link);
       }
       this.linkStylesReady = true;
     }
@@ -945,12 +1173,7 @@ export class GraphCanvas {
 
   private drawNode(node: SimNode, focus: FocusContext, scale: number, view: WorldView): void {
     const { ctx } = this;
-    const emphasized = node.id === focus.selectedId || node.id === focus.hover?.id;
-    // The label font floors at 8 world pixels, so a pad that shrinks with zoom
-    // hides names whose centres have just left the viewport.
-    const fontSize = Math.max(10 / scale, 8);
-    const labeled = showLabel(node.id, focus) && (emphasized || scale >= NEIGHBOR_LABEL_ZOOM);
-    const pad = labeled ? node.radius + fontSize * (node.name.length + 1) + 4 / scale : node.radius + 4 / scale;
+    const pad = node.radius + 6 / scale;
     const x = node.drawX!;
     const y = node.drawY!;
     if (!this.onScreen(x, y, pad, view)) return;
@@ -958,50 +1181,39 @@ export class GraphCanvas {
     const isSelected = focus.selectedId === node.id;
     const isHovered = focus.hover?.id === node.id;
     const dimmed = nodeDimmed(node, focus);
+    const resting = focus.selectedId === undefined && focus.hover == null;
     // Colour without the baked-in dim alpha: opacity comes from the eased fade.
-    const color = dimmed ? COLORS.NODE_DEFAULT : nodeColor(node, focus);
+    const ghost = !visible && !isSelected && !isHovered;
+    const color = ghost ? this.theme.ghostNode : dimmed ? COLORS.NODE_DEFAULT : nodeColor(node, focus);
 
     ctx.globalAlpha = node.fade;
 
     // Filtered-out nodes are uniform ghosts; an avatar would make them read as visible.
-    const ghost = !visible && !isSelected && !isHovered;
     const sprite = this.view.hqRendering && node.avatar && !ghost ? this.avatarSprite(node.avatar) : null;
     if (sprite) {
       ctx.drawImage(sprite, x - node.radius, y - node.radius, node.radius * 2, node.radius * 2);
-      // One hairline keeps hundreds of unrelated logos reading as one object.
+      // At rest, give clustered avatars a subtle hue ring so communities read immediately;
+      // otherwise keep a crisp neutral hairline.
       if (!isSelected && !isHovered) {
         ctx.beginPath();
         ctx.arc(x, y, node.radius, 0, Math.PI * 2);
-        ctx.strokeStyle = this.ink.ring;
-        ctx.lineWidth = 1 / scale;
+        ctx.strokeStyle = resting && node.cluster_id != null && node.color ? hexAlpha(node.color, 0.55) : this.theme.ring;
+        ctx.lineWidth = (resting && node.cluster_id != null ? 1.35 : 1) / scale;
         ctx.stroke();
       }
     } else {
       ctx.beginPath();
-      ctx.arc(x, y, !visible && !isSelected && !isHovered ? node.radius * 0.8 : node.radius, 0, Math.PI * 2);
-      ctx.fillStyle = color;
+      ctx.arc(x, y, ghost ? node.radius * 0.8 : node.radius, 0, Math.PI * 2);
+      ctx.fillStyle = resting && !ghost && node.cluster_id != null && node.color ? node.color : color;
       ctx.fill();
     }
 
     if ((showClusterHue(node, focus) && !dimmed && !isSelected && !isHovered) || isSelected || isHovered) {
       ctx.beginPath();
       ctx.arc(x, y, node.radius + 1.5 / scale, 0, Math.PI * 2);
-      ctx.strokeStyle = isSelected ? COLORS.NODE_SELECTED : isHovered ? this.ink.hover : color;
-      ctx.lineWidth = (isSelected || isHovered ? 1.5 : 1.25) / scale;
+      ctx.strokeStyle = isSelected ? this.theme.selected : isHovered ? this.theme.hover : color;
+      ctx.lineWidth = (isSelected || isHovered ? 2 : 1.35) / scale;
       ctx.stroke();
-    }
-
-    if (labeled) {
-      const padding = 3 / scale;
-      const labelY = y + node.radius + fontSize + 2 / scale;
-      ctx.font = `500 ${fontSize}px ${FONT}`;
-      const textWidth = ctx.measureText(node.name).width;
-      ctx.fillStyle = this.ink.labelBg;
-      ctx.fillRect(x - textWidth / 2 - padding, labelY - fontSize + 2 / scale, textWidth + padding * 2, fontSize + padding);
-      ctx.fillStyle = this.ink.labelText;
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillText(node.name, x, labelY - fontSize / 2 + padding);
     }
     ctx.globalAlpha = 1;
   }

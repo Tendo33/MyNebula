@@ -1,5 +1,5 @@
 // Applied before the bundle loads: without this a dark-mode user gets a
-// white flash on every navigation while React boots.
+// white flash on every navigation before the app boots.
 (function () {
   try {
     var stored = localStorage.getItem('nebula_theme') || 'system';

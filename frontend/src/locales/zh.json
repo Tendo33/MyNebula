@@ -51,10 +51,16 @@
     "list_empty": "没有符合当前筛选的仓库。",
     "repository_list": "仓库列表",
     "search_placeholder": "搜索图谱…",
+    "show_less": "收起",
+    "show_more": "展开其余 {{count}} 项",
     "showing_repos": "{{count}} 个仓库",
     "timeline": "时间线",
     "toggle_filters": "切换筛选面板",
-    "uncategorized": "未分类"
+    "uncategorized": "未分类",
+    "zoom_controls": "画布缩放",
+    "zoom_fit": "适应画布 (0)",
+    "zoom_in": "放大",
+    "zoom_out": "缩小"
   },
   "nav": {
     "data": "数据",
@@ -141,6 +147,8 @@
     "site_token_hint": "钥匙空着时，下面的字段不能改。用一把只写这个仓库的 GitHub token：fine-grained，只给这个仓库的 Contents 写权限。它只留在这个标签页，不会写进网站。贴上和 STARS_TOKEN 相同的那枚也能保存，那枚能改它够得到的所有仓库。",
     "site_show_token": "显示",
     "site_hide_token": "隐藏",
+    "site_fields_locked": "站点配置字段 —— 填入上方写入钥匙后可编辑",
+    "site_fields_open": "站点配置字段",
     "site_save": "保存并发布",
     "site_saving": "正在写入仓库…",
     "site_saved": "已写入仓库。同步和部署会再跑一遍。缓存还在时，最近大约一两分钟；前面有一轮在跑就排在后面。跑完后，名称和图标才在全站更新。这一轮失败时，仓库里已是新内容，已发布的站点保持原样，直到下一次成功的同步。",

@@ -55,6 +55,9 @@ export const mountGraph = (root: HTMLElement): (() => void) => {
   const roomForList = window.innerWidth >= 900;
   let showList = (window.innerWidth < 1024 && roomForList) || (window.matchMedia('(prefers-reduced-motion: reduce)').matches && roomForList);
   let filtersOpen = roomForList;
+  const collapsedSections = new Set<string>();
+  const expandedLists = new Set<string>();
+  const SECTION_CAP = 6;
   const details: DetailsState = { relatedTab: 'similar' };
   const cleanups: (() => void)[] = [];
 
@@ -84,6 +87,11 @@ export const mountGraph = (root: HTMLElement): (() => void) => {
         <button class="btn btn-outline btn-icon stage-filters-toggle" data-act="toggle-filters"
           aria-controls="graph-filters" aria-expanded="${filtersOpen}" aria-label="${t('graph.toggle_filters')}">${icon('panel')}</button>
         <div class="graph-host" data-region="canvas"></div>
+        <div class="stage-zoom-controls" role="group" aria-label="${t('graph.zoom_controls')}">
+          <button class="btn btn-outline btn-icon btn-sm" data-act="zoom-in" title="${t('graph.zoom_in')}" aria-label="${t('graph.zoom_in')}">${icon('plus')}</button>
+          <button class="btn btn-outline btn-icon btn-sm" data-act="zoom-out" title="${t('graph.zoom_out')}" aria-label="${t('graph.zoom_out')}">${icon('minus')}</button>
+          <button class="btn btn-outline btn-icon btn-sm" data-act="zoom-fit" title="${t('graph.zoom_fit')}" aria-label="${t('graph.zoom_fit')}">${icon('maximize')}</button>
+        </div>
         <div data-region="hover"></div>
         <div data-region="list"></div>
       </div>
@@ -114,15 +122,46 @@ export const mountGraph = (root: HTMLElement): (() => void) => {
       ${hasActiveFilters(store.filters) ? html`<button class="link-btn" data-act="clear-all">${t('common.clear_all_filters')}</button>` : ''}`.value;
   };
 
-  /** One flat rail section: a small heading with an inline reset, then rows. */
-  const section = (title: string, selected: number, clearAct: string, rows: unknown) =>
-    html`<section class="rail-section">
+  /** One collapsible hairline rail section with an optional default row cap so Timeline stays reachable. */
+  const section = <T,>(
+    key: string,
+    title: string,
+    selected: number,
+    clearAct: string,
+    items: T[],
+    isSelected: (item: T) => boolean,
+    renderRow: (item: T) => unknown,
+  ) => {
+    const collapsed = collapsedSections.has(key);
+    const expanded = expandedLists.has(key);
+    const capped = !expanded && items.length > SECTION_CAP;
+    const shown = capped
+      ? items.filter((item, index) => index < SECTION_CAP || isSelected(item))
+      : items;
+    const hiddenCount = items.length - shown.length;
+    return html`<section class="rail-section ${collapsed ? 'is-collapsed' : ''}">
       <div class="rail-section-head">
-        <h2>${title}</h2>
+        <h2>
+          <button class="rail-section-toggle" data-act="toggle-section" data-id="${key}" aria-expanded="${!collapsed}">
+            ${icon(collapsed ? 'chevronRight' : 'chevronDown')}
+            <span>${title}</span>
+            ${collapsed && selected ? html`<span class="rail-active-count tabular">${selected}</span>` : ''}
+          </button>
+        </h2>
         ${selected ? html`<button class="link-btn" data-act="${clearAct}">${t('common.clear')}</button>` : ''}
       </div>
-      <div class="rail-rows">${rows}</div>
+      ${collapsed
+        ? ''
+        : html`<div class="rail-rows">
+            ${shown.map(renderRow)}
+            ${hiddenCount > 0
+              ? html`<button class="rail-more" data-act="toggle-more" data-id="${key}">${t('graph.show_more', { count: hiddenCount })}</button>`
+              : expanded && items.length > SECTION_CAP
+                ? html`<button class="rail-more" data-act="toggle-more" data-id="${key}">${t('graph.show_less')}</button>`
+                : ''}
+          </div>`}
     </section>`;
+  };
 
   const displayTimeline = () => {
     const data = store.data!;
@@ -166,47 +205,50 @@ export const mountGraph = (root: HTMLElement): (() => void) => {
     el('[data-region="panels"]').innerHTML = html`
       ${clusters.length
         ? section(
+            'clusters',
             t('graph.clusters'),
             filters.clusters.size,
             'clear-clusters',
-            clusters.map(
-              ({ cluster, count }) => html`<button class="facet" data-act="toggle-cluster" data-id="${cluster.id}"
-                aria-pressed="${filters.clusters.has(cluster.id)}" title="${cluster.keywords.join(' · ')}">
-                <span class="dot" style="--dot:${cluster.color}"></span>
-                <span class="truncate">${cluster.name}</span>
-                <span class="facet-count">${count}</span>
-              </button>`,
-            ),
+            clusters,
+            ({ cluster }) => filters.clusters.has(cluster.id),
+            ({ cluster, count }) => html`<button class="facet" data-act="toggle-cluster" data-id="${cluster.id}"
+              aria-pressed="${filters.clusters.has(cluster.id)}" title="${cluster.keywords.join(' · ')}">
+              <span class="dot" style="--dot:${cluster.color}"></span>
+              <span class="truncate">${cluster.name}</span>
+              <span class="facet-count">${count}</span>
+            </button>`,
           )
         : ''}
       ${lists.length
         ? section(
+            'lists',
             t('graph.my_lists'),
             filters.lists.size,
             'clear-lists',
-            lists.map(
-              ({ list, count }) => html`<button class="facet" data-act="toggle-list" data-id="${list.id}"
-                aria-pressed="${filters.lists.has(list.id)}" title="${list.description ?? ''}">
-                ${icon('folder')}
-                <span class="truncate">${list.id === UNCATEGORIZED_LIST_ID ? t('graph.uncategorized') : list.name}</span>
-                <span class="facet-count">${count}</span>
-              </button>`,
-            ),
+            lists,
+            ({ list }) => filters.lists.has(list.id),
+            ({ list, count }) => html`<button class="facet" data-act="toggle-list" data-id="${list.id}"
+              aria-pressed="${filters.lists.has(list.id)}" title="${list.description ?? ''}">
+              ${icon('folder')}
+              <span class="truncate">${list.id === UNCATEGORIZED_LIST_ID ? t('graph.uncategorized') : list.name}</span>
+              <span class="facet-count">${count}</span>
+            </button>`,
           )
         : ''}
       ${languages.length
         ? section(
+            'languages',
             t('search.languages'),
             filters.languages.size,
             'clear-languages',
-            languages.map(
-              ([language, count]) => html`<button class="facet" data-act="toggle-language" data-id="${language}"
-                aria-pressed="${filters.languages.has(language)}">
-                ${icon('code')}
-                <span class="truncate">${language}</span>
-                <span class="facet-count">${count}</span>
-              </button>`,
-            ),
+            languages,
+            ([language]) => filters.languages.has(language),
+            ([language, count]) => html`<button class="facet" data-act="toggle-language" data-id="${language}"
+              aria-pressed="${filters.languages.has(language)}">
+              ${icon('code')}
+              <span class="truncate">${language}</span>
+              <span class="facet-count">${count}</span>
+            </button>`,
           )
         : ''}
       <div data-region="timeline">${renderTimeline(displayTimeline(), previewRange ?? filters.timeRange)}</div>`.value;
@@ -410,6 +452,25 @@ export const mountGraph = (root: HTMLElement): (() => void) => {
         root.querySelector('.graph-page')?.classList.toggle('filters-open', filtersOpen);
         button.setAttribute('aria-expanded', String(filtersOpen));
       },
+      'toggle-section': (button) => {
+        const key = button.dataset.id ?? '';
+        if (!key) return;
+        if (collapsedSections.has(key)) collapsedSections.delete(key);
+        else collapsedSections.add(key);
+        renderPanels();
+        root.querySelector<HTMLElement>(`[data-act="toggle-section"][data-id="${key}"]`)?.focus({ preventScroll: true });
+      },
+      'toggle-more': (button) => {
+        const key = button.dataset.id ?? '';
+        if (!key) return;
+        if (expandedLists.has(key)) expandedLists.delete(key);
+        else expandedLists.add(key);
+        renderPanels();
+        root.querySelector<HTMLElement>(`[data-act="toggle-more"][data-id="${key}"]`)?.focus({ preventScroll: true });
+      },
+      'zoom-in': () => canvas?.zoomBy(1.35),
+      'zoom-out': () => canvas?.zoomBy(1 / 1.35),
+      'zoom-fit': () => canvas?.resetView(),
       'clear-all': () => {
         store.clearFilters();
         store.select(null);
@@ -503,6 +564,13 @@ export const mountGraph = (root: HTMLElement): (() => void) => {
     }
     if (moveRelatedItem(event, root)) return;
     if (moveListFocus(event)) return;
+    if (event.key === '0' && !event.metaKey && !event.ctrlKey && !event.altKey && !document.querySelector('.palette')) {
+      if (!(event.target as HTMLElement).closest('input, select, textarea')) {
+        event.preventDefault();
+        canvas?.resetView();
+        return;
+      }
+    }
     if (event.key !== 'Escape' || store.selectedId == null || document.querySelector('.palette')) return;
     if ((event.target as HTMLElement).closest('input, select, textarea')) return;
     store.select(null);

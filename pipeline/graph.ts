@@ -22,8 +22,8 @@ const GRAPH_ALGO = 1;
 const UNCATEGORIZED_LIST_ID = 'uncategorized';
 
 export const CLUSTER_COLORS = [
-  '#FF6B6B', '#4ECDC4', '#45B7D1', '#96CEB4', '#FFEAA7', '#DDA0DD',
-  '#98D8C8', '#F7DC6F', '#BB8FCE', '#85C1E9', '#F8B500', '#00CED1',
+  '#E04F5F', '#0D9488', '#D97706', '#7C3AED', '#16A34A', '#DB2777',
+  '#EA580C', '#0891B2', '#65A30D', '#9333EA', '#CA8A04', '#059669',
 ];
 
 export type Edge = [number, number, number];

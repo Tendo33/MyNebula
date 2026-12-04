@@ -51,10 +51,16 @@
     "list_empty": "No repositories match these filters.",
     "repository_list": "Repository list",
     "search_placeholder": "Search the graph…",
+    "show_less": "Show less",
+    "show_more": "Show {{count}} more",
     "showing_repos": "{{count}} repos",
     "timeline": "Timeline",
     "toggle_filters": "Toggle filters",
-    "uncategorized": "Uncategorized"
+    "uncategorized": "Uncategorized",
+    "zoom_controls": "Zoom controls",
+    "zoom_fit": "Fit graph (0)",
+    "zoom_in": "Zoom in",
+    "zoom_out": "Zoom out"
   },
   "nav": {
     "data": "Data",
@@ -141,6 +147,8 @@
     "site_token_hint": "The fields below stay closed until this key is entered. Use a GitHub token that can write only this repository: a fine-grained token with Contents access on this repo alone. It stays in this tab and is never written into the site. Pasting the same token as STARS_TOKEN can also save, and that token can change every repository it can reach.",
     "site_show_token": "Show",
     "site_hide_token": "Hide",
+    "site_fields_locked": "Site identity fields — enter write key above to edit",
+    "site_fields_open": "Site identity fields",
     "site_save": "Save and publish",
     "site_saving": "Writing to the repository…",
     "site_saved": "Written to the repository. Sync and deploy run again. With the cache in place, that has lately taken a minute or two, and the run waits if one is already going. The name and icon update for everyone after it finishes. If that run fails, the repository already has the new values and the published site stays as it is until a later sync succeeds.",

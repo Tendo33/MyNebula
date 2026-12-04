@@ -1,6 +1,7 @@
 import type { GraphNode, GraphPayload, StarListInfo } from './types';
 import { UNCATEGORIZED_LIST_ID } from './types';
 import { buildAdjacency, emptyFilters, filterNodes, type Filters } from './filters';
+import { upgradeClusterColor } from './graph/style';
 import { buildRepoSearchText } from './search';
 
 export interface Settings {
@@ -101,6 +102,10 @@ class Store {
     this.data = data && {
       ...data,
       nodes: data.nodes.map((node) => normalizeNode(node)),
+      clusters: data.clusters.map((cluster, index) => ({
+        ...cluster,
+        color: upgradeClusterColor(cluster.color, index),
+      })),
       star_lists: data.star_lists.map((list) => normalizeList(list)),
     };
     this.loading = false;

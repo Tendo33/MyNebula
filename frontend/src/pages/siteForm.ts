@@ -90,6 +90,9 @@ export const renderSiteSection = (): Raw => {
           </div>
           <span class="muted small" id="site-token-hint">${t('settings.site_token_hint')}</span>
         </div>
+        <details class="site-fields-disclosure" ${open ? html`open` : ''}>
+          <summary class="site-fields-summary" data-site-summary>${t(open ? 'settings.site_fields_open' : 'settings.site_fields_locked')}</summary>
+          <div class="site-fields-body">
         ${field(
           'site-repository',
           t('settings.site_repository'),
@@ -147,7 +150,9 @@ export const renderSiteSection = (): Raw => {
           hintFor('url', t('settings.site_url_hint')),
           html`<input id="site-url" name="url" type="url" value="${draft.url}" inputmode="url" autocapitalize="none" autocorrect="off" spellcheck="false" autocomplete="url" aria-describedby="site-url-hint" ${gate('url', open)} />`,
         )}
-        <p class="site-status" id="site-status" role="status" aria-live="polite">${message}</p>
+          </div>
+        </details>
+        <p class="site-status" id="site-status" data-kind="${status.kind}" role="status" aria-live="polite">${message}</p>
         <button class="btn btn-primary" type="submit" data-site-gate ${open && status.kind !== 'saving' ? '' : html`disabled`}>${status.kind === 'saving' ? t('settings.site_saving') : t('settings.site_save')}</button>
       </form>
     </div>
@@ -173,6 +178,8 @@ const markInvalid = (root: ParentNode, field: SiteField | undefined): void => {
   const form = root instanceof Element && root.matches('#site-form') ? root : root.querySelector('#site-form');
   form?.querySelectorAll<HTMLElement>('[aria-invalid]').forEach((input) => input.removeAttribute('aria-invalid'));
   if (!field || !form) return;
+  const disclosure = form.querySelector<HTMLDetailsElement>('.site-fields-disclosure');
+  if (disclosure && field !== 'token') disclosure.open = true;
   const input = form.querySelector<HTMLElement>(`#${fieldId[field]}`);
   input?.setAttribute('aria-invalid', 'true');
   if (input instanceof HTMLElement && !input.hasAttribute('disabled')) input.focus();
@@ -184,6 +191,10 @@ const liveForm = (): HTMLFormElement | null => document.querySelector('#site-for
 /** Identity fields and Save stay closed until the write key has something in it. */
 export const applySiteGate = (form: HTMLFormElement): void => {
   const open = (form.querySelector<HTMLInputElement>('#site-token')?.value ?? '').trim().length > 0;
+  const disclosure = form.querySelector<HTMLDetailsElement>('.site-fields-disclosure');
+  const summary = form.querySelector<HTMLElement>('[data-site-summary]');
+  if (summary) summary.textContent = t(open ? 'settings.site_fields_open' : 'settings.site_fields_locked');
+  if (disclosure && open) disclosure.open = true;
   form.querySelectorAll<HTMLElement>('[data-site-gate]').forEach((node) => {
     const saving = node instanceof HTMLButtonElement && status.kind === 'saving';
     node.toggleAttribute('disabled', saving || !open);
@@ -196,8 +207,11 @@ const syncSiteForm = (invalid?: SiteField): void => {
   const submit = form.querySelector<HTMLButtonElement>('[type="submit"]');
   if (submit) submit.textContent = status.kind === 'saving' ? t('settings.site_saving') : t('settings.site_save');
   applySiteGate(form);
-  const statusNode = form.querySelector('#site-status');
-  if (statusNode) statusNode.textContent = statusMessage();
+  const statusNode = form.querySelector<HTMLElement>('#site-status');
+  if (statusNode) {
+    statusNode.dataset.kind = status.kind;
+    statusNode.textContent = statusMessage();
+  }
   markInvalid(form, status.kind === 'error' ? invalid : undefined);
 };
 

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import { buildAdjacency, emptyFilters, facetNodes, filterNodes, hasActiveFilters, timelineFacets } from './filters';
 import { monthsFromTimeRange, readGraphLink, sharedViewParams, timeRangeFromMonths, writeGraphLink } from './graph/route';
-import { buildOverviewLinks, classifyLink, convexHull, nodeColor, nodeRadius, COLORS, type FocusContext } from './graph/style';
+import { buildOverviewLinks, canvasTheme, classifyLink, convexHull, hexAlpha, nodeColor, nodeRadius, upgradeClusterColor, CLUSTER_PALETTE, COLORS, type FocusContext } from './graph/style';
 import { filterRepos, nextSort, pageContaining, readLanguages, readMonth, readPage, readPageSize, readSort, clusterFacetCounts, sortRepos, starMonth } from './pages/dataQuery';
 import { loadErrorDetail } from './loadError';
 import { buildTagFacets, detailTopicLabels, matchesRepoSearch, normalizeTag, paletteTarget, parseStarsThreshold } from './search';
@@ -184,6 +184,16 @@ describe('graph style', () => {
       { x: 0, y: 2 },
     ]);
     expect(hull).toHaveLength(4);
+  });
+
+  it('upgrades legacy pastel cluster hues and switches canvas tokens for dark mode', () => {
+    expect(upgradeClusterColor('#FFEAA7', 3)).toBe(CLUSTER_PALETTE[4]);
+    expect(upgradeClusterColor('#123456', 0)).toBe('#123456');
+    expect(hexAlpha('#2563EB', 0.5)).toBe('#2563EB80');
+    expect(hexAlpha('rgb(0,0,0)', 0.5)).toBe('transparent');
+    expect(canvasTheme(false).selected).toBe('#0070f3');
+    expect(canvasTheme(true).selected).toBe('#47a8ff');
+    expect(canvasTheme(true).ghostNode).not.toBe(canvasTheme(false).ghostNode);
   });
 });
 
