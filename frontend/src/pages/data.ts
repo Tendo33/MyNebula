@@ -5,7 +5,6 @@ import { icon } from '../icons';
 import { currentRoute, navigate, onRoute } from '../router';
 import {
   DATA_PAGE_SIZES,
-  clusterFacetCounts,
   filterRepos,
   nextSort,
   readLanguages,
@@ -90,6 +89,25 @@ export const mountData = (root: HTMLElement): (() => void) => {
   let selectedId = parseNode(route.params);
   const details: DetailsState = { relatedTab: 'similar', graphLink: true };
 
+  // Paging, row selection and details share the same filtered and sorted result.
+  let results: { nodes: GraphNode[]; key: string; rows: GraphNode[]; ids: number[]; counts: Map<number, number> } | undefined;
+  const queryResults = () => {
+    const nodes = store.nodes;
+    const key = JSON.stringify([q.query, [...q.clusters], [...q.languages], q.month, q.topic, sort.field, sort.direction]);
+    if (results?.nodes === nodes && results.key === key) return results;
+    const matches = filterRepos(nodes, { ...q, clusters: new Set() }, store.repoSearchText);
+    const counts = new Map<number, number>();
+    for (const { cluster_id: id } of matches) {
+      if (id != null) counts.set(id, (counts.get(id) ?? 0) + 1);
+    }
+    const rows = q.clusters.size
+      ? matches.filter((node) => node.cluster_id != null && q.clusters.has(node.cluster_id))
+      : matches;
+    const sorted = sortRepos(rows, sort);
+    results = { nodes, key, rows: sorted, ids: sorted.map((node) => node.id), counts };
+    return results;
+  };
+
   const el = (selector: string) => qs<HTMLElement>(root, selector);
 
   const syncUrl = () => {
@@ -169,7 +187,7 @@ export const mountData = (root: HTMLElement): (() => void) => {
     if (id !== selectedId) details.relatedTab = 'similar';
     selectedId = id;
     const nextPage =
-      id == null ? null : pageContaining(sortRepos(filterRepos(store.nodes, q, store.repoSearchText), sort).map((node) => node.id), id, pageSize);
+      id == null ? null : pageContaining(queryResults().ids, id, pageSize);
     if (nextPage != null && nextPage !== page) {
       page = nextPage;
       syncUrl();
@@ -249,7 +267,7 @@ export const mountData = (root: HTMLElement): (() => void) => {
     const all = store.nodes;
     const clusters = store.data?.clusters ?? [];
     const clusterMap = new Map(clusters.map((c) => [c.id, c]));
-    const filtered = sortRepos(filterRepos(all, q, store.repoSearchText), sort);
+    const { rows: filtered, counts: clusterCounts } = queryResults();
     const totalPages = Math.max(1, Math.ceil(filtered.length / pageSize));
     const clamped = Math.min(page, totalPages);
     if (clamped !== page) {
@@ -264,7 +282,6 @@ export const mountData = (root: HTMLElement): (() => void) => {
     el('[data-region="count"]').innerHTML = html`${all.length ? t('data.shown_of_total', { shown: filtered.length, total: all.length }) : ''}
       ${activeFilters() ? html`<button class="link-btn" data-act="clear">${t('common.clear_filters')}</button>` : ''}`.value;
 
-    const clusterCounts = clusterFacetCounts(all, q, store.repoSearchText);
     const sortedClusters = clusters
       .map((cluster) => ({ cluster, count: clusterCounts.get(cluster.id) ?? 0 }))
       .filter((item) => item.count > 0 || q.clusters.has(item.cluster.id))

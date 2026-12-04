@@ -1,4 +1,4 @@
-import { matchesRepoSearch } from '../search';
+import { repoSearchMatcher } from '../search';
 import type { GraphNode } from '../types';
 
 export type SortField = 'name' | 'language' | 'stargazers_count' | 'starred_at' | 'cluster' | 'summary' | 'last_commit_time';
@@ -92,11 +92,12 @@ export const filterRepos = (
   searchText?: ReadonlyMap<number, string>,
 ): GraphNode[] => {
   const topic = q.topic?.trim().toLowerCase();
+  const matchesSearch = repoSearchMatcher(q.query);
   return nodes.filter(
     (node) =>
       (!q.clusters.size || (node.cluster_id != null && q.clusters.has(node.cluster_id))) &&
       (!q.languages.size || (node.language != null && q.languages.has(node.language))) &&
-      matchesRepoSearch(node, q.query, searchText?.get(node.id)) &&
+      matchesSearch(node, searchText?.get(node.id)) &&
       (!q.month || node.starred_at?.startsWith(q.month)) &&
       (!topic || (node.topics ?? []).some((value) => value.trim().toLowerCase() === topic)),
   );

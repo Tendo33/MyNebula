@@ -1,5 +1,5 @@
 import type { ClusterInfo, GraphEdge, GraphNode, TimelinePoint } from './types';
-import { matchesRepoSearch, normalizeSearchQuery } from './search';
+import { repoSearchMatcher } from './search';
 
 export interface Filters {
   clusters: Set<number>;
@@ -31,7 +31,7 @@ export const filterNodes = (
   filters: Filters,
   searchText: Map<number, string>,
 ): GraphNode[] => {
-  const query = normalizeSearchQuery(filters.query);
+  const matchesSearch = repoSearchMatcher(filters.query);
   const start = filters.timeRange ? timeline[filters.timeRange[0]]?.date : undefined;
   const end = filters.timeRange ? timeline[filters.timeRange[1]]?.date : undefined;
 
@@ -42,7 +42,7 @@ export const filterNodes = (
     if (filters.lists.size && !node.star_list_ids.some((id) => filters.lists.has(id))) {
       return false;
     }
-    if (query && !matchesRepoSearch(node, query, searchText.get(node.id))) return false;
+    if (!matchesSearch(node, searchText.get(node.id))) return false;
     if (filters.languages.size && (!node.language || !filters.languages.has(node.language))) {
       return false;
     }

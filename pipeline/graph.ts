@@ -307,6 +307,26 @@ export const buildEdges = (ids: number[], scores: Scores): Edge[] => {
   return edgesFromRows(ids, rows, adaptiveThreshold(scores));
 };
 
+/** Only pairs sharing a signal can have a positive metadata-only score. */
+const metadataPostings = (repos: Repo[]) => {
+  const index = new Map<string, number[]>();
+  const keys = repos.map((repo) => [
+    ...normalizeTags(repo.ai_tags, repo.topics).map((tag) => 'tag:' + tag),
+    ...new Set(repo.star_list_ids.map((list) => 'list:' + list)),
+    ...(repo.language ? ['language:' + repo.language] : []),
+  ]);
+  keys.forEach((row, i) => {
+    for (const key of row) {
+      const posting = index.get(key);
+      if (posting) posting.push(i);
+      else index.set(key, [i]);
+    }
+  });
+  const work = [...index.values()].reduce((sum, posting) => sum + posting.length ** 2, 0);
+  // Dense postings cost more than a contiguous full scan.
+  return work < repos.length ** 2 / 4 ? { keys, index } : null;
+};
+
 /**
  * Same edges as `buildEdges(scorePairs(...))` without retaining the n×n matrix.
  * The sync path uses this; the matrix stays available for the threshold helper.
@@ -317,12 +337,30 @@ const linkRepos = (repos: Repo[]): Edge[] => {
   const rows: Neighbour[][] = Array.from({ length: n }, () => []);
   const m = Math.min(n, THRESHOLD_SAMPLE);
   const upper: number[] = [];
-  forEachPair(unit, dim, n, (i, j, dot) => {
-    const w = combine(i, j, dot);
-    if (j < m) upper.push(w);
-    consider(rows[i], j, w);
-    consider(rows[j], i, w);
-  });
+  const postings = dim === 0 ? metadataPostings(repos) : null;
+  if (postings) {
+    for (let i = 0; i < m; i += 1) {
+      for (let j = i + 1; j < m; j += 1) upper.push(combine(i, j, 0));
+    }
+    for (let i = 0; i < n; i += 1) {
+      const candidates = new Set<number>();
+      for (const key of postings.keys[i]) {
+        for (const j of postings.index.get(key)!) if (j > i) candidates.add(j);
+      }
+      for (const j of candidates) {
+        const w = combine(i, j, 0);
+        consider(rows[i], j, w);
+        consider(rows[j], i, w);
+      }
+    }
+  } else {
+    forEachPair(unit, dim, n, (i, j, dot) => {
+      const w = combine(i, j, dot);
+      if (j < m) upper.push(w);
+      consider(rows[i], j, w);
+      consider(rows[j], i, w);
+    });
+  }
   return edgesFromRows(
     repos.map((repo) => repo.id),
     rows,

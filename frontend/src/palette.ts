@@ -7,7 +7,7 @@ import {
   buildTagFacets,
   matchesClusterSearch,
   matchesFacetSearch,
-  matchesRepoSearch,
+  repoSearchMatcher,
   normalizeSearchQuery,
   paletteTarget,
   parseStarsThreshold,
@@ -64,19 +64,19 @@ export const buildResults = (
   const facetsOff = parseStarsThreshold(normalized) !== null;
   const results: Result[] = [];
   if (filter === 'all' || filter === 'repos') {
-    nodes
-      .filter((node) => matchesRepoSearch(node, normalized, searchText?.get(node.id)))
-      .slice(0, MAX_RESULTS)
-      .forEach((node) =>
-        results.push({
-          type: 'repo',
-          id: node.id,
-          title: node.full_name,
-          subtitle: node.ai_summary || node.description,
-          meta: `${node.stargazers_count.toLocaleString()}${node.language ? ` · ${node.language}` : ''}`,
-          data: node,
-        }),
-      );
+    const matchesSearch = repoSearchMatcher(normalized);
+    for (const node of nodes) {
+      if (!matchesSearch(node, searchText?.get(node.id))) continue;
+      results.push({
+        type: 'repo',
+        id: node.id,
+        title: node.full_name,
+        subtitle: node.ai_summary || node.description,
+        meta: `${node.stargazers_count.toLocaleString()}${node.language ? ` · ${node.language}` : ''}`,
+        data: node,
+      });
+      if (results.length === MAX_RESULTS) break;
+    }
   }
   if (facetsOff) return results;
   if (filter === 'all' || filter === 'clusters') {

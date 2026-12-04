@@ -31,17 +31,21 @@ export const buildRepoSearchText = (repo: GraphNode): string => {
     .toLowerCase();
 };
 
+export const repoSearchMatcher = (query: string | null | undefined) => {
+  const normalized = normalizeSearchQuery(query);
+  if (!normalized) return (_repo: GraphNode, _searchableText?: string) => true;
+  const stars = parseStarsThreshold(normalized);
+  return (repo: GraphNode, searchableText?: string) =>
+    stars !== null
+      ? repo.stargazers_count > stars
+      : (searchableText ?? buildRepoSearchText(repo)).includes(normalized);
+};
+
 export const matchesRepoSearch = (
   repo: GraphNode,
   query: string | null | undefined,
   searchableText?: string,
-): boolean => {
-  const normalized = normalizeSearchQuery(query);
-  if (!normalized) return true;
-  const stars = parseStarsThreshold(normalized);
-  if (stars !== null) return repo.stargazers_count > stars;
-  return (searchableText ?? buildRepoSearchText(repo)).includes(normalized);
-};
+): boolean => repoSearchMatcher(query)(repo, searchableText);
 
 export const matchesClusterSearch = (
   cluster: Pick<ClusterInfo, 'name' | 'description' | 'keywords'>,

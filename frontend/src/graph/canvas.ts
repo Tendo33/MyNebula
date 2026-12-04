@@ -69,6 +69,8 @@ export interface SimNode extends SimulationNodeDatum {
   freq: number;
   /** Current drawn opacity, eased toward the focus rules. */
   fade: number;
+  drawX?: number;
+  drawY?: number;
 }
 
 interface SimLink extends SimulationLinkDatum<SimNode> {
@@ -170,6 +172,7 @@ export class GraphCanvas {
   private hoverId: number | null = null;
   /** Link strokes depend on focus, not on the drift, so they can be reused between frames. */
   private linkStylesReady = false;
+  private paintedLinks: SimLink[] = [];
   /** True once the force simulation has cooled. Drift is then a draw offset. */
   private settled = false;
   private coasting = false;
@@ -838,14 +841,19 @@ export class GraphCanvas {
 
     const view = this.worldView();
     const t = this.motionTime(now);
-    this.drawHulls(focus, tf.k, t);
-    this.drawLinks({ ...focus, showTrajectories: this.view.showTrajectories, clusterOf: this.clusterOf }, view, t);
+    for (const node of this.nodes) {
+      const { x, y } = this.place(node, t);
+      node.drawX = x;
+      node.drawY = y;
+    }
+    this.drawHulls(focus, tf.k);
+    this.drawLinks({ ...focus, showTrajectories: this.view.showTrajectories, clusterOf: this.clusterOf }, view);
     const emphasized: SimNode[] = [];
     for (const node of this.nodes) {
       if (node.id === focus.selectedId || node.id === hover?.id) emphasized.push(node);
-      else this.drawNode(node, focus, tf.k, view, t);
+      else this.drawNode(node, focus, tf.k, view);
     }
-    emphasized.forEach((node) => this.drawNode(node, focus, tf.k, view, t));
+    emphasized.forEach((node) => this.drawNode(node, focus, tf.k, view));
     if (this.coasting) this.requestDraw(false);
   };
 
@@ -856,13 +864,13 @@ export class GraphCanvas {
     return 1;
   }
 
-  private drawHulls(focus: FocusContext, scale: number, t: number): void {
+  private drawHulls(focus: FocusContext, scale: number): void {
     const clusterId = focusClusterId(focus);
     const cluster = clusterId == null ? undefined : this.clusters.get(clusterId);
     if (!cluster) return;
     const members = this.nodes.filter((n) => n.cluster_id === clusterId && focus.visible.has(n.id));
     if (members.length < 3) return;
-    const placed = members.map((n) => this.place(n, t));
+    const placed = members.map((n) => ({ x: n.drawX!, y: n.drawY! }));
     const hull = convexHull(placed);
     if (hull.length < 3) return;
     const { ctx } = this;
@@ -885,30 +893,33 @@ export class GraphCanvas {
     }
   }
 
-  private drawLinks(context: LinkContext, view: WorldView, t: number): void {
+  private drawLinks(context: LinkContext, view: WorldView): void {
     const { ctx } = this;
     if (!this.linkStylesReady) {
+      this.paintedLinks = [];
       for (const link of this.links) {
         const kind = classifyLink(link, context, this.overview.has(link));
         link.stroke = LINK_STYLE[kind];
+        if (link.stroke?.width) this.paintedLinks.push(link);
       }
       this.linkStylesReady = true;
     }
     // Link colours already carry alpha. One stroke() of many curves would
     // composite them as a single layer and lighten every crossing.
-    for (const link of this.links) {
-      const style = link.stroke;
-      if (!style?.width) continue;
-      const a = this.place(link.source, t);
-      const b = this.place(link.target, t);
-      if (!this.linkOnScreen(a.x, a.y, b.x, b.y, view)) continue;
+    for (const link of this.paintedLinks) {
+      const style = link.stroke!;
+      const x1 = link.source.drawX!;
+      const y1 = link.source.drawY!;
+      const x2 = link.target.drawX!;
+      const y2 = link.target.drawY!;
+      if (!this.linkOnScreen(x1, y1, x2, y2, view)) continue;
       const alpha = Math.min(link.source.fade, link.target.fade, 1) ** 0.5;
       if (alpha <= 0) continue;
       ctx.globalAlpha = alpha;
       ctx.strokeStyle = style.color;
       ctx.lineWidth = style.width;
       ctx.beginPath();
-      this.curve(a.x, a.y, b.x, b.y);
+      this.curve(x1, y1, x2, y2);
       ctx.stroke();
     }
     ctx.globalAlpha = 1;
@@ -917,10 +928,8 @@ export class GraphCanvas {
   /** Same gentle curve react-force-graph drew with linkCurvature 0.1. */
   private curve(x1: number, y1: number, x2: number, y2: number): void {
     const { ctx } = this;
-    const offset = Math.hypot(x2 - x1, y2 - y1) * 0.1;
-    const angle = Math.atan2(y2 - y1, x2 - x1) - Math.PI / 2;
     ctx.moveTo(x1, y1);
-    ctx.quadraticCurveTo((x1 + x2) / 2 + offset * Math.cos(angle), (y1 + y2) / 2 + offset * Math.sin(angle), x2, y2);
+    ctx.quadraticCurveTo((x1 + x2) / 2 + (y2 - y1) * 0.1, (y1 + y2) / 2 - (x2 - x1) * 0.1, x2, y2);
   }
 
   private linkOnScreen(x1: number, y1: number, x2: number, y2: number, view: WorldView): boolean {
@@ -934,7 +943,7 @@ export class GraphCanvas {
     );
   }
 
-  private drawNode(node: SimNode, focus: FocusContext, scale: number, view: WorldView, t: number): void {
+  private drawNode(node: SimNode, focus: FocusContext, scale: number, view: WorldView): void {
     const { ctx } = this;
     const emphasized = node.id === focus.selectedId || node.id === focus.hover?.id;
     // The label font floors at 8 world pixels, so a pad that shrinks with zoom
@@ -942,7 +951,8 @@ export class GraphCanvas {
     const fontSize = Math.max(10 / scale, 8);
     const labeled = showLabel(node.id, focus) && (emphasized || scale >= NEIGHBOR_LABEL_ZOOM);
     const pad = labeled ? node.radius + fontSize * (node.name.length + 1) + 4 / scale : node.radius + 4 / scale;
-    const { x, y } = this.place(node, t);
+    const x = node.drawX!;
+    const y = node.drawY!;
     if (!this.onScreen(x, y, pad, view)) return;
     const visible = focus.visible.has(node.id);
     const isSelected = focus.selectedId === node.id;
