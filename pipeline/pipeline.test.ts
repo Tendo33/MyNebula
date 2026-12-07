@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { gzipSync } from 'node:zlib';
@@ -6,8 +6,8 @@ import { describe, expect, it } from 'vitest';
 
 import { deduplicateNames, detectCommunities, GROUP_ALGO, louvain, matchPrevious, sanitizeClusterName, tagNames } from './cluster.ts';
 import { adaptiveThreshold, analyze, buildEdges, forEachPair, graphKey, normalizeTag, normalizeTags, scorePairs, tagOverlap, writeSite, type Edge } from './graph.ts';
-import { embeddingText, fallbackTags, parseSummaryJson, pickReadmeOid, readmeSignal } from './remote.ts';
-import { applyContentHash, assertAllowedApiHost, assignClusters, checkApiHosts, contentHash, enrich, legacyContentHash, loadSettings, loadState, markForEnrichment, saveState, shouldReuseClusters, type Repo, type State } from './sync.ts';
+import { embeddingText, fallbackTags, parseSummaryJson, pickReadmeOid, readmeSignal, retryDelayMs } from './remote.ts';
+import { applyContentHash, assertAllowedApiHost, assignClusters, checkApiHosts, contentHash, enrich, legacyContentHash, loadSettings, loadState, markForEnrichment, saveState, shouldReuseClusters, summarizeState, type Repo, type State } from './sync.ts';
 
 const repo = (id: number, patch: Partial<Repo> = {}): Repo => ({
   id,
@@ -297,6 +297,18 @@ describe('tags and scores', () => {
     state.repos['1'].embedding = Array.from({ length: 16 }, () => 0.25);
     expect(analyze(state).reused).toBe(false);
   });
+
+  it('ignores mismatched or non-finite embedding vectors instead of producing NaN scores', () => {
+    const state = syntheticState();
+    state.repos['1'].embedding = [1, 2, 3]; // shorter than dim 16
+    state.repos['2'].embedding = Array.from({ length: 16 }, () => Number.NaN);
+    const analysis = analyze(state);
+    expect(analysis.edges.length).toBeGreaterThan(0);
+    expect(analysis.edges.every(([, , w]) => Number.isFinite(w) && w > 0 && w <= 1)).toBe(true);
+    // Mismatched repos still remain in the graph via metadata scoring.
+    expect(analysis.repos.some((r) => r.id === 1)).toBe(true);
+    expect(analysis.repos.some((r) => r.id === 2)).toBe(true);
+  });
 });
 
 describe('text helpers', () => {
@@ -310,8 +322,11 @@ describe('text helpers', () => {
     expect(fallbackTags(repo(1, { language: 'Go' }), 'zh')).toEqual(['Go', '开源项目']);
   });
 
-  it('prefers feature sections and AI fields', () => {
+  it('prefers feature sections, strips badge/HTML noise, and prefers AI fields', () => {
     expect(readmeSignal('# Title\nintro text\n## Features\nfast things\n## License\nMIT')).toBe('features: fast things');
+    expect(
+      readmeSignal('# Demo\n[![CI](https://img.shields.io/badge/ci-ok.svg)](https://example.com)\n<p align="center"><img src="logo.png" /></p>\n## Overview\n[Fast engine](https://example.com) for graphs\n```bash\nnpm install demo\n```'),
+    ).toBe('overview: Fast engine for graphs');
     const text = embeddingText(repo(1, { full_name: 'o/r', language: 'Python', description: 'raw', ai_summary: 'smart', ai_tags: ['AI Agents'], topics: ['x'] }), null);
     expect(text).toBe('o/r\nLanguage: Python\nsmart\nTags: agent, AI Agents');
   });
@@ -330,6 +345,27 @@ describe('text helpers', () => {
     expect(markForEnrichment(fresh, digest, false)).toBe(false);
     expect(markForEnrichment(fresh, digest, true)).toBe(true);
     expect(fresh.embedding).toBeUndefined();
+
+    // Missing summary retries when LLM summary is configured, keeping the paid embedding.
+    const missingSummary = repo(4, { hash: digest, embedding: [1] });
+    expect(markForEnrichment(missingSummary, digest, false, false)).toBe(false);
+    expect(markForEnrichment(missingSummary, digest, false, true)).toBe(true);
+    expect(missingSummary.embedding).toEqual([1]);
+  });
+
+  it('honors Retry-After and GitHub rate-limit reset headers in retryDelayMs', () => {
+    const r429 = new Response(null, { status: 429, headers: { 'Retry-After': '5' } });
+    expect(retryDelayMs(r429, 1)).toBe(5000);
+    const capped = new Response(null, { status: 429, headers: { 'Retry-After': '3600' } });
+    expect(retryDelayMs(capped, 1, 10_000)).toBe(10_000);
+    const resetAt = Math.floor(Date.now() / 1000) + 8;
+    const r403 = new Response(null, {
+      status: 403,
+      headers: { 'x-ratelimit-remaining': '0', 'x-ratelimit-reset': String(resetAt) },
+    });
+    const delay = retryDelayMs(r403, 1);
+    expect(delay).toBeGreaterThan(5000);
+    expect(delay).toBeLessThanOrEqual(10_000);
   });
 
   it('hashes topics order-independently', () => {
@@ -523,5 +559,149 @@ describe('end to end', () => {
     const graph = JSON.parse(readFileSync(join(dir, 'graph.json'), 'utf8'));
     expect(graph.edges.length).toBeGreaterThan(0);
     expect(graph.nodes.every((n: { ai_summary?: string | null }) => !n.ai_summary)).toBe(true);
+    expect(readdirSync(dir).filter((f) => f.endsWith('.tmp'))).toEqual([]);
+  });
+
+  it('throws a clear error when cache.json.gz is corrupted', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'nebula-corrupt-'));
+    const bad = join(dir, 'cache.json.gz');
+    writeFileSync(bad, 'not-valid-gzip');
+    expect(() => loadState(bad)).toThrow(/unreadable or corrupted/);
+  });
+
+  it('summarizes cache health accurately', () => {
+    const state = syntheticState();
+    state.repos['1'].ai_summary = 'Summary 1';
+    delete state.repos['2'].embedding;
+    state.clusters = {
+      '0': { name: 'A', description: null, keywords: [], members: [1, 2], named_by: 'llm' },
+      '1': { name: 'B', description: null, keywords: [], members: [3, 4], named_by: 'tags' },
+    };
+    const stats = summarizeState(state);
+    expect(stats).toEqual({
+      repos: 30,
+      summarized: 1,
+      embedded: 29,
+      embeddingDims: [16],
+      clusters: 2,
+      llmClusters: 1,
+      starLists: 1,
+      cachedEdges: 0,
+    });
+  });
+
+  it('round-trips MN01 binary embedding cache with stable graph_key', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'nebula-mn01-'));
+    const cachePath = join(dir, 'cache.json.gz');
+    const state = syntheticState();
+    const first = analyze(state);
+    saveState(state, cachePath);
+    const loaded = loadState(cachePath);
+    expect(loaded.repos['1'].embedding).toBeInstanceOf(Float32Array);
+    expect(loaded.graph_key).toBe(state.graph_key);
+    const second = analyze(loaded);
+    expect(second.reused).toBe(true);
+    expect(second.edges).toEqual(first.edges);
+  });
+
+  it('builds and incrementally updates large graphs via CountSketch IVF and top-K delta index', () => {
+    const state: State = { version: 1, repos: {}, clusters: {}, star_lists: [] };
+    let seed = 7;
+    const rand = () => ((seed = (seed * 1664525 + 1013904223) >>> 0) / 4294967296);
+    for (let i = 1; i <= 620; i += 1) {
+      const c = i % 6;
+      const emb = Float32Array.from({ length: 32 }, (_, d) => (d % 6 === c ? 3 : 0) + (rand() - 0.5) * 0.4);
+      state.repos[String(i)] = repo(i, {
+        language: ['TypeScript', 'Python', 'Go'][c % 3],
+        topics: [`theme-${c}`],
+        starred_at: `2025-01-${String((i % 28) + 1).padStart(2, '0')}T00:00:00Z`,
+        embedding: emb,
+      });
+    }
+    const base = analyze(state);
+    expect(base.reused).toBe(false);
+    expect(base.edges.length).toBeGreaterThan(600);
+    expect(state.graph_index?.top_k.length).toBe(620);
+
+    // Incremental 1-repo add reuses top-K delta path and links into its matching theme.
+    state.repos['999'] = repo(999, {
+      language: 'TypeScript',
+      topics: ['theme-0'],
+      starred_at: '2024-06-01T00:00:00Z',
+      embedding: Float32Array.from({ length: 32 }, (_, d) => (d % 6 === 0 ? 3 : 0)),
+    });
+    const added = analyze(state);
+    expect(added.reused).toBe(false);
+    const linksForNew = added.edges.filter(([s, t]) => s === 999 || t === 999);
+    expect(linksForNew.length).toBeGreaterThan(0);
+
+    // Incremental 1-repo removal leaves zero dangling edges.
+    delete state.repos['999'];
+    const removed = analyze(state);
+    expect(removed.edges.some(([s, t]) => s === 999 || t === 999)).toBe(false);
+  });
+
+  it('never prunes metadata-only full-score edges in mixed-embedding graphs', () => {
+    const state: State = { version: 1, repos: {}, clusters: {}, star_lists: [] };
+    for (let i = 1; i <= 209; i += 1) {
+      state.repos[String(i)] = repo(i, {
+        language: 'Go',
+        topics: [`t-${i % 5}`],
+        embedding: Array.from({ length: 8 }, (_, d) => (d === i % 8 ? 1 : 0.1)),
+      });
+    }
+    state.repos['210'] = repo(210, { language: 'Rust', topics: ['unique-meta'], star_list_ids: ['L1'] });
+    state.repos['211'] = repo(211, { language: 'Rust', topics: ['unique-meta'], star_list_ids: ['L1'] });
+    const res = analyze(state);
+    expect(res.edges.some(([s, t, w]) => s === 210 && t === 211 && w === 1)).toBe(true);
+  });
+
+  it('keeps incremental deletion and sample reorder consistent with full rebuild (no duplicate TopK slots)', () => {
+    const makeState = (): State => {
+      const s: State = { version: 1, repos: {}, clusters: {}, star_lists: [] };
+      for (let i = 1; i <= 20; i += 1) {
+        s.repos[String(i)] = repo(i, { language: 'TypeScript', starred_at: `2025-01-${String(i).padStart(2, '0')}T00:00:00Z` });
+      }
+      return s;
+    };
+    const incr = makeState();
+    analyze(incr);
+    delete incr.repos['9'];
+    const incrRes = analyze(incr);
+
+    const fresh = makeState();
+    delete fresh.repos['9'];
+    const freshRes = analyze(fresh);
+    expect(incrRes.edges).toEqual(freshRes.edges);
+  });
+
+  it('does not isolate metadata-only repos in large sparse-embedding graphs', () => {
+    const state: State = { version: 1, repos: {}, clusters: {}, star_lists: [] };
+    for (let i = 1; i <= 601; i += 1) {
+      state.repos[String(i)] = repo(i, {
+        language: 'Python',
+        ...(i === 601 ? { embedding: [1, 0, 0, 0] } : {}),
+      });
+    }
+    const res = analyze(state);
+    expect(res.edges.some(([s, t]) => s === 601 || t === 601)).toBe(true);
+  });
+
+  it('rejects truncated or checksum-corrupted MN01 embedding slabs', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'nebula-mn01-bad-'));
+    const cachePath = join(dir, 'cache.json.gz');
+    const state = syntheticState();
+    saveState(state, cachePath);
+    const bytes = readFileSync(cachePath);
+    // Truncate last 4 bytes of embedding slab
+    const trunc = join(dir, 'trunc.json.gz');
+    writeFileSync(trunc, bytes.subarray(0, bytes.length - 4));
+    expect(() => loadState(trunc)).toThrow(/unreadable or corrupted/);
+    // Flip a byte inside the embedding slab (checksum mismatch)
+    const flipped = Buffer.from(bytes);
+    flipped[flipped.length - 1] ^= 0xff;
+    const badCsum = join(dir, 'bad-csum.json.gz');
+    writeFileSync(badCsum, flipped);
+    expect(() => loadState(badCsum)).toThrow(/unreadable or corrupted/);
   });
 });

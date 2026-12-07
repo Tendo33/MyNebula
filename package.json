@@ -10,6 +10,7 @@
   "scripts": {
     "sync": "node pipeline/sync.ts sync",
     "export": "node pipeline/sync.ts export",
+    "stats": "node pipeline/sync.ts stats",
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",

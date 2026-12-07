@@ -1,27 +1,40 @@
+import { facetNodes, hasActiveFilters, timelineFacets } from '../filters';
 import { GraphCanvas } from '../graph/canvas';
-import { renderDetails, renderHoverCard, focusRelatedItem, focusRelatedTab, moveRelatedItem, moveRelatedTab, type DetailsState } from '../graph/details';
+import { focusRelatedItem, focusRelatedTab, moveRelatedItem, moveRelatedTab, renderDetails, renderHoverCard, type DetailsState } from '../graph/details';
 import { monthsFromTimeRange, readGraphLink, sharedViewParams, timeRangeFromMonths, writeGraphLink } from '../graph/route';
 import { attachTimelineBrush, renderTimeline } from '../graph/timeline';
-import { facetNodes, hasActiveFilters, timelineFacets } from '../filters';
-import { html, onAction, qs } from '../html';
+import { avatarUrl, html, onAction, qs } from '../html';
 import { t } from '../i18n';
 import { icon } from '../icons';
+import { shortcutLabel } from '../palette';
 import { currentRoute, navigate, onRoute, type Route } from '../router';
+import { site } from '../site';
 import { store } from '../store';
 import { UNCATEGORIZED_LIST_ID } from '../types';
-import { emptyState, errorState, loadingState } from './common';
+import {
+  arrowListNav,
+  avatarMarkup,
+  compactCount,
+  copyWithFeedback,
+  emptyState,
+  errorState,
+  exitThenRemove,
+  loadingState,
+  preserveFocus,
+  reducedMotion,
+  repoNameMarkup,
+} from './common';
 
-/** Graph state <-> URL: node, cluster(s), lists, language, q, and a month window. */
 const applyRoute = (route: Route) => {
   const data = store.data;
   if (!data) return;
   const link = readGraphLink(route.params);
-  const knownLists = new Set(data.star_lists.map((list) => list.id));
-  const knownLanguages = new Set(data.nodes.flatMap((node) => (node.language ? [node.language] : [])));
+  const knownLists = new Set(data.star_lists.map((l) => l.id));
+  const knownLangs = new Set(data.nodes.flatMap((n) => (n.language ? [n.language] : [])));
   store.setFilters({
-    clusters: new Set(link.clusters.filter((id) => data.clusters.some((cluster) => cluster.id === id))),
+    clusters: new Set(link.clusters.filter((id) => data.clusters.some((c) => c.id === id))),
     lists: new Set(link.lists.filter((id) => knownLists.has(id))),
-    languages: new Set(link.languages.filter((language) => knownLanguages.has(language))),
+    languages: new Set(link.languages.filter((l) => knownLangs.has(l))),
     query: link.query,
     timeRange: timeRangeFromMonths(data.timeline, link.from, link.to),
   });
@@ -46,54 +59,116 @@ const writeRoute = () => {
   );
 };
 
+const SECTION_CAP: Record<string, number> = { clusters: 6, lists: 4, languages: 4 };
+
 export const mountGraph = (root: HTMLElement): (() => void) => {
   let canvas: GraphCanvas | null = null;
   let hoverId: number | null = null;
+  let hoverTimer = 0;
+  let detailsClearTimer = 0;
   let previewRange: [number, number] | null = null;
-  // Below 900px a list panel covers the canvas, so it starts closed with the rail.
-  // On a short desktop window, and under reduced motion when there is room, it starts open.
   const roomForList = window.innerWidth >= 900;
-  let showList = (window.innerWidth < 1024 && roomForList) || (window.matchMedia('(prefers-reduced-motion: reduce)').matches && roomForList);
+  let showList = (window.innerWidth < 1024 && roomForList) || (reducedMotion() && roomForList);
   let filtersOpen = roomForList;
+  let showShortcuts = false;
+  let listSort: 'starred' | 'stars' | 'name' = 'starred';
+  let listKey = '';
   const collapsedSections = new Set<string>();
   const expandedLists = new Set<string>();
-  const SECTION_CAP = 6;
   const details: DetailsState = { relatedTab: 'similar' };
   const cleanups: (() => void)[] = [];
-
   const el = (selector: string) => qs<HTMLElement>(root, selector);
+
+  const activeFilterCount = () => {
+    const f = store.filters;
+    return f.clusters.size + f.lists.size + f.languages.size + (f.query.trim() ? 1 : 0) + (f.timeRange ? 1 : 0);
+  };
+
+  const syncTitle = () => {
+    document.title = store.selected ? `${store.selected.name} · ${site.name}` : site.name;
+  };
+
+  const syncChromeBadges = () => {
+    const count = activeFilterCount();
+    const badge = root.querySelector<HTMLElement>('[data-region="filter-badge"]');
+    if (badge) {
+      badge.textContent = count ? String(count) : '';
+      badge.hidden = count === 0;
+    }
+    const clearBtn = root.querySelector<HTMLElement>('[data-act="clear-search"]');
+    if (clearBtn) clearBtn.hidden = !store.filters.query;
+  };
+
+  const setFiltersOpen = (open: boolean) => {
+    filtersOpen = open;
+    root.querySelector('.graph-page')?.classList.toggle('filters-open', open);
+    root.querySelector<HTMLElement>('[data-act="toggle-filters"]')?.setAttribute('aria-expanded', String(open));
+  };
+
+  const orderedVisibleNodes = () => {
+    const raw = store.visibleNodes;
+    if (listSort === 'stars') return [...raw].sort((a, b) => b.stargazers_count - a.stargazers_count);
+    if (listSort === 'name') return [...raw].sort((a, b) => a.name.localeCompare(b.name));
+    return raw;
+  };
+
+  const stepSelectedRepo = (delta: -1 | 1) => {
+    const nodes = orderedVisibleNodes();
+    if (!nodes.length) return;
+    const idx = store.selectedId == null ? -1 : nodes.findIndex((n) => n.id === store.selectedId);
+    const next = idx < 0 ? (delta > 0 ? 0 : nodes.length - 1) : idx + delta;
+    if (next >= 0 && next < nodes.length) store.select(nodes[next].id);
+  };
+
+  const pickRandomRepo = () => {
+    const pool = store.visibleNodes.length ? store.visibleNodes : store.nodes;
+    const candidates = pool.length > 1 && store.selectedId != null ? pool.filter((n) => n.id !== store.selectedId) : pool;
+    const chosen = candidates[Math.floor(Math.random() * candidates.length)];
+    if (chosen) store.select(chosen.id);
+  };
 
   const renderFrame = () => {
     canvas?.destroy();
     canvas = null;
     if (store.loading) return void (root.innerHTML = loadingState().value);
     if (store.error) return void (root.innerHTML = errorState(store.error).value);
-    if (!store.data || store.data.nodes.length === 0) {
-      root.innerHTML = emptyState('network', t('graph.empty_title'), t('graph.empty_hint')).value;
-      return;
-    }
+    if (!store.data || !store.data.nodes.length) return void (root.innerHTML = emptyState('network', t('graph.empty_title'), t('graph.empty_hint')).value);
+
     root.innerHTML = html`<div class="graph-page ${filtersOpen ? 'filters-open' : ''}">
       <aside class="graph-filters" id="graph-filters" aria-label="${t('common.filter')}">
         <div class="rail-head">
           <label class="search-input">
             ${icon('search')}
             <input type="search" data-search placeholder="${t('graph.search_placeholder')}" aria-label="${t('graph.search_placeholder')}" />
+            <button type="button" class="search-clear" data-act="clear-search" aria-label="${t('common.clear_search')}" hidden>${icon('x')}</button>
           </label>
-          <div class="rail-summary" data-region="summary"></div>
+          <div class="rail-summary" data-region="summary" aria-live="polite"></div>
         </div>
         <div class="rail-body" data-region="panels"></div>
       </aside>
-      <div class="graph-stage">
-        <button class="btn btn-outline btn-icon stage-filters-toggle" data-act="toggle-filters"
-          aria-controls="graph-filters" aria-expanded="${filtersOpen}" aria-label="${t('graph.toggle_filters')}">${icon('panel')}</button>
+      <div class="graph-stage ${showList ? 'has-list' : ''}">
+        <button type="button" class="stage-backdrop" data-act="close-filters" aria-label="${t('common.close')}"></button>
+        <div class="stage-top-bar">
+          <button class="btn btn-outline btn-icon stage-filters-toggle" data-act="toggle-filters"
+            title="${t('graph.toggle_filters')}" aria-controls="graph-filters" aria-expanded="${filtersOpen}" aria-label="${t('graph.toggle_filters')}">${icon('panel')}<span class="filter-badge tabular" data-region="filter-badge" hidden></span></button>
+          <div class="stage-top-stack">
+            <div class="stage-active-filters" data-region="active-filters"></div>
+            <div data-region="cluster-note"></div>
+          </div>
+        </div>
         <div class="graph-host" data-region="canvas"></div>
         <div class="stage-zoom-controls" role="group" aria-label="${t('graph.zoom_controls')}">
           <button class="btn btn-outline btn-icon btn-sm" data-act="zoom-in" title="${t('graph.zoom_in')}" aria-label="${t('graph.zoom_in')}">${icon('plus')}</button>
+          <button class="btn btn-outline btn-sm stage-zoom-pct tabular" data-act="zoom-fit" data-region="zoom-pct" title="${t('graph.zoom_fit')}" aria-label="${t('graph.zoom_fit')}">100%</button>
           <button class="btn btn-outline btn-icon btn-sm" data-act="zoom-out" title="${t('graph.zoom_out')}" aria-label="${t('graph.zoom_out')}">${icon('minus')}</button>
           <button class="btn btn-outline btn-icon btn-sm" data-act="zoom-fit" title="${t('graph.zoom_fit')}" aria-label="${t('graph.zoom_fit')}">${icon('maximize')}</button>
+          <span class="zoom-divider" aria-hidden="true"></span>
+          <button class="btn btn-outline btn-icon btn-sm" data-act="random-repo" title="${t('graph.random_repo')}" aria-label="${t('graph.random_repo')}">${icon('shuffle')}</button>
+          <button class="btn btn-outline btn-icon btn-sm" data-act="toggle-shortcuts" title="${t('graph.shortcuts_hint')}" aria-label="${t('graph.shortcuts_title')}">${icon('keyboard')}</button>
         </div>
         <div data-region="hover"></div>
         <div data-region="list"></div>
+        <div data-region="shortcuts"></div>
       </div>
       <section class="graph-details" data-region="details" aria-label="${t('common.overview')}"></section>
     </div>`.value;
@@ -102,155 +177,167 @@ export const mountGraph = (root: HTMLElement): (() => void) => {
       onSelect: (id) => store.select(id),
       onHover: (id) => {
         hoverId = id;
-        renderHover();
+        scheduleHoverRender();
+      },
+      onClusterClick: (clusterId) => store.toggleIn('clusters', clusterId),
+      onNodeDoubleClick: (id) => {
+        const node = store.nodeById.get(id);
+        if (node?.html_url) window.open(node.html_url, '_blank', 'noopener,noreferrer');
+      },
+      onZoomChange: (pct) => {
+        const readout = root.querySelector<HTMLElement>('[data-region="zoom-pct"]');
+        if (readout) readout.textContent = `${pct}%`;
       },
     });
     canvas.canvas.setAttribute('role', 'img');
     canvas.canvas.setAttribute('aria-label', t('graph.canvas_label'));
     canvas.setData(store.data.nodes, store.data.edges, store.data.clusters);
     applyRoute(currentRoute());
-    const search = el('[data-search]') as HTMLInputElement;
-    search.value = store.filters.query;
-    renderAll();
-    if (store.selectedId != null) canvas.focusNode(store.selectedId, 800, { deferDuringBurst: true });
+    (el('[data-search]') as HTMLInputElement).value = store.filters.query;
+    renderSummary();
+    renderPanels();
+    renderList();
+    renderDetailsRegion();
+    updateCanvas();
+    syncChromeBadges();
+    syncTitle();
+    if (store.selectedId != null) canvas.focusNode(store.selectedId, 380, { deferDuringBurst: true });
   };
 
   const renderSummary = () => {
-    const count = store.visibleNodes.length;
     el('[data-region="summary"]').innerHTML = html`
-      <span class="muted tabular">${t('graph.showing_repos', { count })}</span>
+      <span class="muted tabular">${t('graph.showing_repos', { count: store.visibleNodes.length })}</span>
       ${hasActiveFilters(store.filters) ? html`<button class="link-btn" data-act="clear-all">${t('common.clear_all_filters')}</button>` : ''}`.value;
+    renderActiveFilterBar();
   };
 
-  /** One collapsible hairline rail section with an optional default row cap so Timeline stays reachable. */
-  const section = <T,>(
-    key: string,
-    title: string,
-    selected: number,
-    clearAct: string,
-    items: T[],
-    isSelected: (item: T) => boolean,
-    renderRow: (item: T) => unknown,
-  ) => {
+  const renderActiveFilterBar = () => {
+    const region = root.querySelector<HTMLElement>('[data-region="active-filters"]');
+    if (!region || !store.data) return;
+    const { filters } = store;
+    if (!hasActiveFilters(filters)) {
+      region.innerHTML = '';
+      renderClusterNote();
+      return;
+    }
+    const clusterMap = new Map(store.data.clusters.map((c) => [c.id, c]));
+    const listMap = new Map(store.data.star_lists.map((l) => [l.id, l]));
+    const months = monthsFromTimeRange(store.data.timeline, filters.timeRange);
+    region.innerHTML = html`
+      ${[...filters.clusters].sort((a, b) => a - b).map((id) => {
+        const c = clusterMap.get(id);
+        return c ? html`<span class="chip chip-on stage-chip" title="${c.name}"><span class="dot" style="--dot:${c.color}"></span><span class="truncate">${c.name}</span><button class="chip-x" data-act="toggle-cluster" data-id="${id}" aria-label="${t('common.clear_filter')}">${icon('x')}</button></span>` : '';
+      })}
+      ${[...filters.lists].sort().map((id) => {
+        const label = id === UNCATEGORIZED_LIST_ID ? t('graph.uncategorized') : (listMap.get(id)?.name ?? id);
+        return html`<span class="chip chip-on stage-chip" title="${label}">${icon('folder')}<span class="truncate">${label}</span><button class="chip-x" data-act="toggle-list" data-id="${id}" aria-label="${t('common.clear_filter')}">${icon('x')}</button></span>`;
+      })}
+      ${[...filters.languages].sort().map((lang) => html`<span class="chip chip-on stage-chip">${icon('code')}${lang}<button class="chip-x" data-act="toggle-language" data-id="${lang}" aria-label="${t('common.clear_filter')}">${icon('x')}</button></span>`)}
+      ${months.from ? html`<span class="chip chip-on stage-chip">${icon('calendar')}${months.from === months.to ? months.from : `${months.from} — ${months.to}`}<button class="chip-x" data-act="timeline-clear" aria-label="${t('common.clear_filter')}">${icon('x')}</button></span>` : ''}
+      ${filters.query.trim() ? html`<span class="chip chip-on stage-chip">${icon('search')}<span class="truncate">${filters.query.trim()}</span><button class="chip-x" data-act="clear-search" aria-label="${t('common.clear_filter')}">${icon('x')}</button></span>` : ''}
+      <button class="chip stage-chip-clear" data-act="clear-all">${t('common.clear')}</button>`.value;
+    renderClusterNote();
+  };
+
+  const renderClusterNote = () => {
+    const region = root.querySelector<HTMLElement>('[data-region="cluster-note"]');
+    if (!region || !store.data) return;
+    if (store.filters.clusters.size !== 1 || store.selectedId != null) {
+      region.innerHTML = '';
+      return;
+    }
+    const cluster = store.data.clusters.find((c) => c.id === [...store.filters.clusters][0]);
+    if (!cluster || (!cluster.description && !cluster.keywords.length)) {
+      region.innerHTML = '';
+      return;
+    }
+    region.innerHTML = html`<div class="stage-cluster-note">
+      ${cluster.description ? html`<p class="muted small clamp-2">${cluster.description}</p>` : ''}
+      ${cluster.keywords.length ? html`<div class="stage-cluster-tags">${cluster.keywords.slice(0, 4).map((kw) => html`<button type="button" class="badge" data-act="tag-query" data-id="${kw}">${kw}</button>`)}</div>` : ''}
+    </div>`.value;
+  };
+
+  const renderShortcuts = () => {
+    const region = root.querySelector<HTMLElement>('[data-region="shortcuts"]');
+    if (!region) return;
+    if (!showShortcuts) {
+      region.querySelectorAll<HTMLElement>('.shortcuts-backdrop, .shortcuts-dialog').forEach((node) => exitThenRemove(node, 'is-exiting', 160));
+      return;
+    }
+    const rows: [string, string][] = [
+      [shortcutLabel, t('graph.shortcut_palette')],
+      ['/', t('graph.shortcut_search')],
+      ['[', t('graph.shortcut_filters')],
+      ['L', t('graph.shortcut_list')],
+      ['R', t('graph.shortcut_random')],
+      ['K / J', t('graph.shortcut_nav_repo')],
+      ['0', t('graph.shortcut_fit')],
+      ['+ / -', t('graph.shortcut_zoom')],
+      ['Esc', t('graph.shortcut_close')],
+      ['?', t('graph.shortcut_help')],
+    ];
+    region.innerHTML = html`<div class="shortcuts-backdrop" data-act="close-shortcuts"></div>
+      <div class="shortcuts-dialog" role="dialog" aria-modal="true" aria-label="${t('graph.shortcuts_title')}">
+        <div class="shortcuts-head">
+          <h2>${t('graph.shortcuts_title')}</h2>
+          <button class="btn btn-ghost btn-icon btn-sm" data-act="close-shortcuts" aria-label="${t('common.close')}">${icon('x')}</button>
+        </div>
+        <dl class="shortcuts-list">${rows.map(([keys, desc]) => html`<div><dt>${desc}</dt><dd><kbd>${keys}</kbd></dd></div>`)}</dl>
+        <p class="dim small shortcuts-foot">${t('graph.shortcut_dblclick')}</p>
+      </div>`.value;
+  };
+
+  const section = <T,>(key: string, title: string, selected: number, clearAct: string, items: T[], isSel: (item: T) => boolean, row: (item: T) => unknown) => {
     const collapsed = collapsedSections.has(key);
     const expanded = expandedLists.has(key);
-    const capped = !expanded && items.length > SECTION_CAP;
-    const shown = capped
-      ? items.filter((item, index) => index < SECTION_CAP || isSelected(item))
-      : items;
+    const cap = SECTION_CAP[key] ?? 5;
+    const shown = !expanded && items.length > cap ? items.filter((it, i) => i < cap || isSel(it)) : items;
     const hiddenCount = items.length - shown.length;
     return html`<section class="rail-section ${collapsed ? 'is-collapsed' : ''}">
       <div class="rail-section-head">
         <h2>
           <button class="rail-section-toggle" data-act="toggle-section" data-id="${key}" aria-expanded="${!collapsed}">
-            ${icon(collapsed ? 'chevronRight' : 'chevronDown')}
+            <span class="chev">${icon('chevronDown')}</span>
             <span>${title}</span>
             ${collapsed && selected ? html`<span class="rail-active-count tabular">${selected}</span>` : ''}
           </button>
         </h2>
         ${selected ? html`<button class="link-btn" data-act="${clearAct}">${t('common.clear')}</button>` : ''}
       </div>
-      ${collapsed
-        ? ''
-        : html`<div class="rail-rows">
-            ${shown.map(renderRow)}
-            ${hiddenCount > 0
-              ? html`<button class="rail-more" data-act="toggle-more" data-id="${key}">${t('graph.show_more', { count: hiddenCount })}</button>`
-              : expanded && items.length > SECTION_CAP
-                ? html`<button class="rail-more" data-act="toggle-more" data-id="${key}">${t('graph.show_less')}</button>`
-                : ''}
-          </div>`}
+      <div class="rail-collapse" ${collapsed ? html`inert` : ''}><div class="rail-rows">
+        ${shown.map(row)}
+        ${hiddenCount > 0 ? html`<button class="rail-more" data-act="toggle-more" data-id="${key}">${t('graph.show_more', { count: hiddenCount })}</button>` : expanded && items.length > cap ? html`<button class="rail-more" data-act="toggle-more" data-id="${key}">${t('graph.show_less')}</button>` : ''}
+      </div></div>
     </section>`;
   };
 
   const displayTimeline = () => {
     const data = store.data!;
     const facets = timelineFacets(data.nodes, data.timeline, store.filters);
-    return data.timeline.map((point, index) => ({
-      ...point,
-      count: facets[index]?.count ?? 0,
-      top_languages: facets[index]?.topLanguages ?? [],
-    }));
+    return data.timeline.map((p, i) => ({ ...p, count: facets[i]?.count ?? 0, top_languages: facets[i]?.topLanguages ?? [] }));
   };
 
   const renderPanels = () => {
     const data = store.data!;
     const { filters } = store;
     const listCounts = new Map<string, number>();
-    for (const node of facetNodes(data.nodes, data.timeline, filters, 'lists')) {
-      for (const id of node.star_list_ids) listCounts.set(id, (listCounts.get(id) ?? 0) + 1);
-    }
-    const lists = data.star_lists
-      .map((list) => ({ list, count: listCounts.get(list.id) ?? 0 }))
-      .filter((item) => item.count > 0 || filters.lists.has(item.list.id))
-      .sort((a, b) => b.count - a.count || a.list.name.localeCompare(b.list.name));
+    for (const n of facetNodes(data.nodes, data.timeline, filters, 'lists')) for (const id of n.star_list_ids) listCounts.set(id, (listCounts.get(id) ?? 0) + 1);
+    const lists = data.star_lists.map((list) => ({ list, count: listCounts.get(list.id) ?? 0 })).filter((x) => x.count > 0 || filters.lists.has(x.list.id)).sort((a, b) => b.count - a.count || a.list.name.localeCompare(b.list.name));
+
     const counts = new Map<number, number>();
-    for (const node of facetNodes(data.nodes, data.timeline, filters, 'clusters')) {
-      if (node.cluster_id == null) continue;
-      counts.set(node.cluster_id, (counts.get(node.cluster_id) ?? 0) + 1);
-    }
+    for (const n of facetNodes(data.nodes, data.timeline, filters, 'clusters')) if (n.cluster_id != null) counts.set(n.cluster_id, (counts.get(n.cluster_id) ?? 0) + 1);
     for (const id of filters.clusters) if (!counts.has(id)) counts.set(id, 0);
-    const clusters = data.clusters
-      .map((cluster) => ({ cluster, count: counts.get(cluster.id) ?? 0 }))
-      .filter((item) => item.count > 0 || filters.clusters.has(item.cluster.id))
-      .sort((a, b) => b.count - a.count);
-    const languageCounts = new Map<string, number>();
-    for (const node of facetNodes(data.nodes, data.timeline, filters, 'languages')) {
-      if (!node.language) continue;
-      languageCounts.set(node.language, (languageCounts.get(node.language) ?? 0) + 1);
-    }
-    for (const language of filters.languages) if (!languageCounts.has(language)) languageCounts.set(language, 0);
-    const languages = [...languageCounts].filter(([language, count]) => count > 0 || filters.languages.has(language)).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+    const clusters = data.clusters.map((cluster) => ({ cluster, count: counts.get(cluster.id) ?? 0 })).filter((x) => x.count > 0 || filters.clusters.has(x.cluster.id)).sort((a, b) => b.count - a.count);
+
+    const langCounts = new Map<string, number>();
+    for (const n of facetNodes(data.nodes, data.timeline, filters, 'languages')) if (n.language) langCounts.set(n.language, (langCounts.get(n.language) ?? 0) + 1);
+    for (const l of filters.languages) if (!langCounts.has(l)) langCounts.set(l, 0);
+    const languages = [...langCounts].filter(([l, c]) => c > 0 || filters.languages.has(l)).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
 
     el('[data-region="panels"]').innerHTML = html`
-      ${clusters.length
-        ? section(
-            'clusters',
-            t('graph.clusters'),
-            filters.clusters.size,
-            'clear-clusters',
-            clusters,
-            ({ cluster }) => filters.clusters.has(cluster.id),
-            ({ cluster, count }) => html`<button class="facet" data-act="toggle-cluster" data-id="${cluster.id}"
-              aria-pressed="${filters.clusters.has(cluster.id)}" title="${cluster.keywords.join(' · ')}">
-              <span class="dot" style="--dot:${cluster.color}"></span>
-              <span class="truncate">${cluster.name}</span>
-              <span class="facet-count">${count}</span>
-            </button>`,
-          )
-        : ''}
-      ${lists.length
-        ? section(
-            'lists',
-            t('graph.my_lists'),
-            filters.lists.size,
-            'clear-lists',
-            lists,
-            ({ list }) => filters.lists.has(list.id),
-            ({ list, count }) => html`<button class="facet" data-act="toggle-list" data-id="${list.id}"
-              aria-pressed="${filters.lists.has(list.id)}" title="${list.description ?? ''}">
-              ${icon('folder')}
-              <span class="truncate">${list.id === UNCATEGORIZED_LIST_ID ? t('graph.uncategorized') : list.name}</span>
-              <span class="facet-count">${count}</span>
-            </button>`,
-          )
-        : ''}
-      ${languages.length
-        ? section(
-            'languages',
-            t('search.languages'),
-            filters.languages.size,
-            'clear-languages',
-            languages,
-            ([language]) => filters.languages.has(language),
-            ([language, count]) => html`<button class="facet" data-act="toggle-language" data-id="${language}"
-              aria-pressed="${filters.languages.has(language)}">
-              ${icon('code')}
-              <span class="truncate">${language}</span>
-              <span class="facet-count">${count}</span>
-            </button>`,
-          )
-        : ''}
+      ${clusters.length ? section('clusters', t('graph.clusters'), filters.clusters.size, 'clear-clusters', clusters, ({ cluster }) => filters.clusters.has(cluster.id), ({ cluster, count }) => html`<button class="facet" data-act="toggle-cluster" data-id="${cluster.id}" aria-pressed="${filters.clusters.has(cluster.id)}" title="${cluster.keywords.join(' · ')}"><span class="dot" style="--dot:${cluster.color}"></span><span class="truncate">${cluster.name}</span><span class="facet-count tabular">${count}</span></button>`) : ''}
+      ${lists.length ? section('lists', t('graph.my_lists'), filters.lists.size, 'clear-lists', lists, ({ list }) => filters.lists.has(list.id), ({ list, count }) => html`<button class="facet" data-act="toggle-list" data-id="${list.id}" aria-pressed="${filters.lists.has(list.id)}" title="${list.description ?? ''}">${icon('folder')}<span class="truncate">${list.id === UNCATEGORIZED_LIST_ID ? t('graph.uncategorized') : list.name}</span><span class="facet-count tabular">${count}</span></button>`) : ''}
+      ${languages.length ? section('languages', t('search.languages'), filters.languages.size, 'clear-languages', languages, ([l]) => filters.languages.has(l), ([l, count]) => html`<button class="facet" data-act="toggle-language" data-id="${l}" aria-pressed="${filters.languages.has(l)}">${icon('code')}<span class="truncate">${l}</span><span class="facet-count tabular">${count}</span></button>`) : ''}
       <div data-region="timeline">${renderTimeline(displayTimeline(), previewRange ?? filters.timeRange)}</div>`.value;
   };
 
@@ -258,53 +345,63 @@ export const mountGraph = (root: HTMLElement): (() => void) => {
     el('[data-region="timeline"]').innerHTML = renderTimeline(displayTimeline(), previewRange ?? store.filters.timeRange).value;
   };
 
-  /** Ids last written to the list, so a filter change that keeps the same rows skips the rebuild. */
-  let listKey = '';
+  const syncCanvasInset = () => {
+    if (!canvas) return;
+    const listEl = root.querySelector<HTMLElement>('.node-list');
+    const stageEl = root.querySelector<HTMLElement>('.graph-stage');
+    canvas.setRightInset(showList && listEl && stageEl && stageEl.clientWidth > 540 ? listEl.offsetWidth + 24 : 0);
+  };
 
   const renderList = () => {
     const region = el('[data-region="list"]');
-    const nodes = store.visibleNodes;
-    const key = showList ? nodes.map((node) => node.id).join(',') : 'closed';
+    root.querySelector('.graph-stage')?.classList.toggle('has-list', showList);
+    const nodes = orderedVisibleNodes();
+    const key = showList ? `${listSort}:${nodes.map((n) => n.id).join(',')}` : 'closed';
     if (key === listKey && region.firstElementChild) return;
     listKey = key;
-    const stars = (count: number) => (count >= 1000 ? `${(count / 1000).toFixed(1).replace(/\.0$/, '')}k` : count.toLocaleString());
+    const clusterMap = new Map((store.data?.clusters ?? []).map((c) => [c.id, c]));
     region.innerHTML = showList
       ? html`<div class="node-list" id="graph-node-list" aria-label="${t('graph.repository_list')}">
           <div class="node-list-head">
             <h2>${t('graph.repository_list')} <span class="muted tabular">${nodes.length}</span></h2>
-            <button class="btn btn-ghost btn-icon btn-sm" data-act="hide-list" aria-label="${t('common.close')}">${icon('x')}</button>
+            <div class="node-list-actions">
+              <select class="select select-xs" data-list-sort aria-label="${t('graph.list_sort')}">
+                <option value="starred" ${listSort === 'starred' ? 'selected' : ''}>${t('data.starred_date')}</option>
+                <option value="stars" ${listSort === 'stars' ? 'selected' : ''}>${t('data.stars')}</option>
+                <option value="name" ${listSort === 'name' ? 'selected' : ''}>${t('data.repository')}</option>
+              </select>
+              <button class="btn btn-ghost btn-icon btn-sm" data-act="hide-list" aria-label="${t('common.close')}">${icon('x')}</button>
+            </div>
           </div>
           <ul>
             ${nodes.length
-              ? nodes.map(
-                  (node) => html`<li><button class="node-list-item" data-act="select" data-id="${node.id}"
-                    ${store.selectedId === node.id ? html`aria-current="true"` : ''}>
+              ? nodes.map((n) => {
+                  const cluster = n.cluster_id != null ? clusterMap.get(n.cluster_id) : undefined;
+                  return html`<li><button class="node-list-item" data-act="select" data-id="${n.id}" ${store.selectedId === n.id ? html`aria-current="true"` : ''}>
                     <span class="node-list-title">
-                      <span class="truncate strong small">${node.full_name}</span>
-                      ${node.language ? html`<span class="dim xsmall">${node.language}</span>` : ''}
-                      <span class="dim xsmall tabular node-list-stars">${stars(node.stargazers_count)}</span>
+                      ${avatarMarkup(n.owner, avatarUrl(n.owner_avatar_url, 40), 'avatar avatar-xs')}
+                      <span class="truncate small node-list-name">${repoNameMarkup(n.owner, n.name)}</span>
+                      ${cluster ? html`<span class="dot" style="--dot:${cluster.color}" title="${cluster.name}"></span>` : ''}
+                      <span class="dim small tabular node-list-stars">${compactCount(n.stargazers_count)}</span>
                     </span>
-                    <span class="truncate muted xsmall">${node.description || node.ai_summary || t('common.no_description')}</span>
-                  </button></li>`,
-                )
+                    <span class="truncate muted small node-list-desc">${n.ai_summary || n.description || t('common.no_description')}</span>
+                  </button></li>`;
+                })
               : html`<li class="node-list-empty muted small">${t('graph.list_empty')}</li>`}
           </ul>
         </div>`.value
-      : html`<button class="btn btn-outline btn-sm list-toggle" data-act="show-list" aria-controls="graph-node-list" aria-expanded="false">
-          ${icon('list')}${t('graph.browse_as_list')}
-        </button>`.value;
+      : html`<button class="btn btn-outline btn-sm list-toggle" data-act="show-list" aria-controls="graph-node-list" aria-expanded="false">${icon('list')}${t('graph.browse_as_list')}</button>`.value;
+    syncCanvasInset();
   };
 
-  /** Update the current row without rebuilding the list, so scroll and focus stay put. */
   const syncListSelection = (scroll: boolean) => {
-    const current = store.selectedId;
     let target: HTMLElement | null = null;
-    for (const button of el('[data-region="list"]').querySelectorAll<HTMLButtonElement>('.node-list-item')) {
-      const on = Number(button.dataset.id) === current;
+    for (const btn of el('[data-region="list"]').querySelectorAll<HTMLButtonElement>('.node-list-item')) {
+      const on = Number(btn.dataset.id) === store.selectedId;
       if (on) {
-        button.setAttribute('aria-current', 'true');
-        target = button;
-      } else button.removeAttribute('aria-current');
+        btn.setAttribute('aria-current', 'true');
+        target = btn;
+      } else btn.removeAttribute('aria-current');
     }
     if (scroll && target) target.scrollIntoView({ block: 'nearest' });
   };
@@ -312,13 +409,46 @@ export const mountGraph = (root: HTMLElement): (() => void) => {
   const renderDetailsRegion = () => {
     const region = el('[data-region="details"]');
     const node = store.selected;
+    window.clearTimeout(detailsClearTimer);
+    const focusInside = document.activeElement instanceof HTMLElement && region.contains(document.activeElement);
     root.querySelector('.graph-page')?.classList.toggle('has-details', Boolean(node));
-    region.innerHTML = node ? renderDetails(node, { ...details, topic: null, languages: store.filters.languages, lists: store.filters.lists, clusters: store.filters.clusters }).value : '';
+    if (!node) {
+      region.inert = true;
+      if (focusInside) {
+        (root.querySelector<HTMLElement>('.node-list-item[aria-current="true"]') ?? root.querySelector<HTMLElement>('[data-act="toggle-filters"]'))?.focus({ preventScroll: true });
+      }
+      if (reducedMotion()) region.innerHTML = '';
+      else detailsClearTimer = window.setTimeout(() => { if (!store.selected) region.innerHTML = ''; }, 240);
+      renderClusterNote();
+      return;
+    }
+    region.inert = false;
+    const ordered = orderedVisibleNodes();
+    const index = ordered.findIndex((n) => n.id === node.id);
+    const nav = index >= 0 && ordered.length > 1 ? { hasPrev: index > 0, hasNext: index < ordered.length - 1 } : undefined;
+    region.innerHTML = renderDetails(node, {
+      ...details,
+      topic: null,
+      nav,
+      languages: store.filters.languages,
+      lists: store.filters.lists,
+      clusters: store.filters.clusters,
+    }).value;
+    renderClusterNote();
   };
 
-  const renderHover = () => {
-    const node = hoverId == null ? null : store.nodeById.get(hoverId);
-    el('[data-region="hover"]').innerHTML = node ? renderHoverCard(node).value : '';
+  const scheduleHoverRender = () => {
+    window.clearTimeout(hoverTimer);
+    const region = root.querySelector<HTMLElement>('[data-region="hover"]');
+    if (!region) return;
+    if (hoverId == null) {
+      exitThenRemove(region.querySelector<HTMLElement>('.hover-card'), 'is-exiting', 140);
+      return;
+    }
+    hoverTimer = window.setTimeout(() => {
+      const node = hoverId == null ? null : store.nodeById.get(hoverId);
+      if (node) region.innerHTML = renderHoverCard(node).value;
+    }, region.firstElementChild ? 0 : 40);
   };
 
   const updateCanvas = () => {
@@ -328,55 +458,20 @@ export const mountGraph = (root: HTMLElement): (() => void) => {
       neighbors: store.selectedId == null ? new Set() : (store.adjacency.get(store.selectedId) ?? new Set()),
       showTrajectories: store.settings.showTrajectories,
       hqRendering: store.settings.hqRendering,
+      showClusterLabels: store.settings.showClusterLabels,
     });
   };
 
-  const renderAll = () => {
-    renderSummary();
-    renderPanels();
-    renderList();
-    renderDetailsRegion();
-    updateCanvas();
+  const focusKey = (active: HTMLElement): string | null => {
+    if (active.matches('[data-search]')) return null;
+    if (active.classList.contains('timeline-bar') && active.dataset.index) return `.timeline-bar[data-index="${active.dataset.index}"]`;
+    if (!active.dataset.act) return null;
+    const scope = active.closest('[data-region="details"]') ? '[data-region="details"] ' : '';
+    const idSel = active.dataset.id ? `[data-id="${CSS.escape(active.dataset.id)}"]` : '';
+    return `${scope}[data-act="${CSS.escape(active.dataset.act)}"]${idSel}`;
   };
 
   renderFrame();
-
-  type FocusKey = { kind: 'act'; act: string; id: string } | { kind: 'month'; index: string };
-
-  /** The rail or list control that was focused before a filter rebuild. */
-  const focusedGraphControl = (): FocusKey | null => {
-    const active = document.activeElement;
-    if (!(active instanceof HTMLElement) || !root.contains(active) || active.matches('[data-search]')) return null;
-    const bar = active.closest<HTMLElement>('.timeline-bar');
-    if (bar?.dataset.index) return { kind: 'month', index: bar.dataset.index };
-    const act = active.dataset.act;
-    if (!act || active.closest('[data-region="details"]')) return null;
-    return { kind: 'act', act, id: active.dataset.id ?? '' };
-  };
-
-  const restoreGraphControl = (key: FocusKey | null) => {
-    if (!key) return;
-    const match =
-      key.kind === 'month'
-        ? [...root.querySelectorAll<HTMLElement>('.timeline-bar')].find((bar) => bar.dataset.index === key.index)
-        : [...root.querySelectorAll<HTMLElement>('[data-act]')].find(
-            (button) =>
-              button.dataset.act === key.act &&
-              (button.dataset.id ?? '') === key.id &&
-              !button.closest('[data-region="details"]') &&
-              button.offsetParent !== null,
-          );
-    const target =
-      match ??
-      (key.kind === 'act' && key.act === 'select'
-        ? (root.querySelector<HTMLElement>('.node-list-item') ?? root.querySelector<HTMLElement>('[data-act="hide-list"]'))
-        : null);
-    if (!target) return;
-    target.focus({ preventScroll: true });
-    if (target.classList.contains('node-list-item') || target.classList.contains('timeline-bar')) {
-      target.scrollIntoView({ block: 'nearest' });
-    }
-  };
 
   let filtersBefore = store.filters;
   cleanups.push(
@@ -384,49 +479,29 @@ export const mountGraph = (root: HTMLElement): (() => void) => {
     store.subscribe(['filters'], () => {
       if (!canvas) return;
       const next = store.filters;
-      const queryOnly =
-        next.clusters === filtersBefore.clusters &&
-        next.lists === filtersBefore.lists &&
-        next.languages === filtersBefore.languages &&
-        next.timeRange === filtersBefore.timeRange;
-      const languagesChanged = next.languages !== filtersBefore.languages;
-      const listsChanged = next.lists !== filtersBefore.lists;
-      const clustersChanged = next.clusters !== filtersBefore.clusters;
+      const queryOnly = next.clusters === filtersBefore.clusters && next.lists === filtersBefore.lists && next.languages === filtersBefore.languages && next.timeRange === filtersBefore.timeRange;
+      const detailsAffected = next.languages !== filtersBefore.languages || next.lists !== filtersBefore.lists || next.clusters !== filtersBefore.clusters;
       filtersBefore = next;
-      const restore = focusedGraphControl();
-      const active = document.activeElement;
-      const detailsControl =
-        active instanceof HTMLElement &&
-        (active.dataset.act === 'language' || active.dataset.act === 'list' || active.dataset.act === 'cluster') &&
-        active.closest('[data-region="details"]')
-          ? { act: active.dataset.act, id: active.dataset.id ?? '' }
-          : null;
-      const search = el('[data-search]') as HTMLInputElement;
-      if (document.activeElement !== search && search.value !== next.query) search.value = next.query;
-      renderSummary();
-      if (!queryOnly) renderPanels();
-      if (languagesChanged || listsChanged || clustersChanged) {
-        renderDetailsRegion();
-        if (detailsControl) {
-          [...root.querySelectorAll<HTMLElement>('[data-region="details"] [data-act]')]
-            .find((button) => button.dataset.act === detailsControl.act && (button.dataset.id ?? '') === detailsControl.id)
-            ?.focus({ preventScroll: true });
-        }
-      }
-      renderList();
-      syncListSelection(next.query === '' && store.selectedId != null);
-      updateCanvas();
-      writeRoute();
-      restoreGraphControl(restore);
+      preserveFocus(root, () => {
+        const search = el('[data-search]') as HTMLInputElement;
+        if (document.activeElement !== search && search.value !== next.query) search.value = next.query;
+        renderSummary();
+        if (!queryOnly) renderPanels();
+        if (detailsAffected) renderDetailsRegion();
+        renderList();
+        syncListSelection(next.query === '' && store.selectedId != null);
+        updateCanvas();
+        syncChromeBadges();
+        if (store.selectedId == null) canvas!.fitVisible();
+        writeRoute();
+      }, focusKey);
     }),
     store.subscribe(['selection'], () => {
       if (!canvas) return;
-      const fromRelated =
-        document.activeElement instanceof HTMLElement &&
-        document.activeElement.classList.contains('related-item') &&
-        root.contains(document.activeElement);
+      const fromRelated = document.activeElement instanceof HTMLElement && document.activeElement.classList.contains('related-item') && root.contains(document.activeElement);
       syncListSelection(true);
       renderDetailsRegion();
+      syncTitle();
       if (fromRelated && store.selectedId != null) focusRelatedItem(root);
       if (store.selectedId != null) canvas.focusNode(store.selectedId);
       updateCanvas();
@@ -444,58 +519,81 @@ export const mountGraph = (root: HTMLElement): (() => void) => {
     }),
   );
 
+  const toggleCluster = (btn: HTMLElement) => {
+    const id = Number(btn.dataset.id);
+    if (Number.isFinite(id)) store.toggleIn('clusters', id);
+  };
+  const toggleList = (btn: HTMLElement) => btn.dataset.id && store.toggleIn('lists', btn.dataset.id);
+  const toggleLanguage = (btn: HTMLElement) => btn.dataset.id && store.toggleIn('languages', btn.dataset.id);
+
   cleanups.push(
     onAction(root, 'click', {
       retry: () => void store.load(),
-      'toggle-filters': (button) => {
-        filtersOpen = !filtersOpen;
-        root.querySelector('.graph-page')?.classList.toggle('filters-open', filtersOpen);
-        button.setAttribute('aria-expanded', String(filtersOpen));
+      'toggle-filters': () => {
+        if (window.innerWidth < 1200 && store.selectedId != null) {
+          store.select(null);
+          setFiltersOpen(true);
+        } else setFiltersOpen(!filtersOpen);
       },
-      'toggle-section': (button) => {
-        const key = button.dataset.id ?? '';
+      'close-filters': () => setFiltersOpen(false),
+      'clear-search': () => {
+        const input = root.querySelector<HTMLInputElement>('[data-search]');
+        if (input) {
+          input.value = '';
+          input.focus();
+        }
+        store.setFilters({ query: '' });
+      },
+      'copy-link': (btn) => void copyWithFeedback(location.href, btn),
+      'copy-repo': (btn) => btn.dataset.value && void copyWithFeedback(btn.dataset.value, btn),
+      'tag-query': (btn) => {
+        const tag = btn.dataset.id ?? '';
+        if (!tag) return;
+        const input = root.querySelector<HTMLInputElement>('[data-search]');
+        if (input) input.value = tag;
+        store.setFilters({ query: tag });
+      },
+      'toggle-shortcuts': () => {
+        showShortcuts = !showShortcuts;
+        renderShortcuts();
+      },
+      'close-shortcuts': () => {
+        showShortcuts = false;
+        renderShortcuts();
+      },
+      'toggle-section': (btn) => {
+        const key = btn.dataset.id ?? '';
         if (!key) return;
         if (collapsedSections.has(key)) collapsedSections.delete(key);
         else collapsedSections.add(key);
-        renderPanels();
-        root.querySelector<HTMLElement>(`[data-act="toggle-section"][data-id="${key}"]`)?.focus({ preventScroll: true });
+        preserveFocus(root, renderPanels, focusKey);
       },
-      'toggle-more': (button) => {
-        const key = button.dataset.id ?? '';
+      'toggle-more': (btn) => {
+        const key = btn.dataset.id ?? '';
         if (!key) return;
         if (expandedLists.has(key)) expandedLists.delete(key);
         else expandedLists.add(key);
-        renderPanels();
-        root.querySelector<HTMLElement>(`[data-act="toggle-more"][data-id="${key}"]`)?.focus({ preventScroll: true });
+        preserveFocus(root, renderPanels, focusKey);
       },
       'zoom-in': () => canvas?.zoomBy(1.35),
       'zoom-out': () => canvas?.zoomBy(1 / 1.35),
       'zoom-fit': () => canvas?.resetView(),
+      'random-repo': pickRandomRepo,
+      'prev-repo': () => stepSelectedRepo(-1),
+      'next-repo': () => stepSelectedRepo(1),
       'clear-all': () => {
         store.clearFilters();
         store.select(null);
       },
-      'toggle-list': (button) => store.toggleIn('lists', button.dataset.id ?? ''),
-      list: (button) => {
-        const id = button.dataset.id ?? '';
-        if (!id) return;
-        store.toggleIn('lists', id);
-      },
-      'toggle-cluster': (button) => store.toggleIn('clusters', Number(button.dataset.id)),
-      cluster: (button) => {
-        const id = Number(button.dataset.id);
-        if (!Number.isFinite(id)) return;
-        store.toggleIn('clusters', id);
-      },
+      'toggle-list': toggleList,
+      list: toggleList,
+      'toggle-cluster': toggleCluster,
+      cluster: toggleCluster,
+      'toggle-language': toggleLanguage,
+      language: toggleLanguage,
       'clear-lists': () => store.setFilters({ lists: new Set() }),
       'clear-clusters': () => store.setFilters({ clusters: new Set() }),
       'clear-languages': () => store.setFilters({ languages: new Set() }),
-      'toggle-language': (button) => store.toggleIn('languages', button.dataset.id ?? ''),
-      language: (button) => {
-        const language = button.dataset.id ?? '';
-        if (!language) return;
-        store.toggleIn('languages', language);
-      },
       'timeline-clear': () => {
         previewRange = null;
         store.setFilters({ timeRange: null });
@@ -504,91 +602,141 @@ export const mountGraph = (root: HTMLElement): (() => void) => {
         showList = true;
         renderList();
         syncListSelection(true);
+        if (store.selectedId != null) canvas?.focusNode(store.selectedId, 280);
+        else canvas?.fitVisible(280);
         (root.querySelector<HTMLElement>('.node-list-item') ?? root.querySelector<HTMLElement>('[data-act="hide-list"]'))?.focus();
       },
       'hide-list': () => {
         showList = false;
         renderList();
+        if (store.selectedId != null) canvas?.focusNode(store.selectedId, 280);
+        else canvas?.fitVisible(280);
         root.querySelector<HTMLElement>('[data-act="show-list"]')?.focus();
       },
-      select: (button) => store.select(Number(button.dataset.id)),
-      topic: (button) => {
-        const topic = button.dataset.id ?? '';
-        if (!topic) return;
+      select: (btn) => store.select(Number(btn.dataset.id)),
+      topic: (btn) => {
+        if (!btn.dataset.id) return;
         const params = sharedViewParams(currentRoute().params);
-        params.set('topic', topic);
+        params.set('topic', btn.dataset.id);
         navigate('/data', params);
       },
       'close-details': () => store.select(null),
-      'related-tab': (button) => {
-        details.relatedTab = button.dataset.tab as DetailsState['relatedTab'];
+      'related-tab': (btn) => {
+        details.relatedTab = btn.dataset.tab as DetailsState['relatedTab'];
         renderDetailsRegion();
         focusRelatedTab(root, details.relatedTab);
       },
     }),
   );
 
-  /** Arrows move through the open repository list. Enter on the focused row still selects it. */
-  const moveListFocus = (event: KeyboardEvent): boolean => {
-    const key = event.key;
-    if (key !== 'ArrowDown' && key !== 'ArrowUp' && key !== 'Home' && key !== 'End') return false;
-    if (event.altKey || event.metaKey || event.ctrlKey) return false;
-    const list = root.querySelector('#graph-node-list');
-    const active = document.activeElement;
-    if (!(list instanceof HTMLElement) || !(active instanceof HTMLElement) || !list.contains(active)) return false;
-    if (active.closest('input, select, textarea')) return false;
-    const items = [...list.querySelectorAll<HTMLButtonElement>('.node-list-item')];
-    if (!items.length) return false;
-    const index = items.indexOf(active as HTMLButtonElement);
-    const next =
-      key === 'Home' ? 0
-      : key === 'End' ? items.length - 1
-      : key === 'ArrowDown' ? (index < 0 ? 0 : Math.min(items.length - 1, index + 1))
-      : index < 0 ? items.length - 1
-      : Math.max(0, index - 1);
-    event.preventDefault();
-    if (next !== index) {
-      items[next].focus({ preventScroll: true });
-      items[next].scrollIntoView({ block: 'nearest' });
-    }
-    return true;
-  };
-
-  const onKey = (event: KeyboardEvent) => {
-    const tab = moveRelatedTab(event);
+  const onKey = (e: KeyboardEvent) => {
+    const tab = moveRelatedTab(e);
     if (tab) {
       details.relatedTab = tab;
       renderDetailsRegion();
       focusRelatedTab(root, tab);
       return;
     }
-    if (moveRelatedItem(event, root)) return;
-    if (moveListFocus(event)) return;
-    if (event.key === '0' && !event.metaKey && !event.ctrlKey && !event.altKey && !document.querySelector('.palette')) {
-      if (!(event.target as HTMLElement).closest('input, select, textarea')) {
-        event.preventDefault();
-        canvas?.resetView();
+    if (moveRelatedItem(e, root)) return;
+    const list = root.querySelector<HTMLElement>('#graph-node-list');
+    if (list && list.contains(document.activeElement) && !(document.activeElement as HTMLElement)?.closest('input, select, textarea') && arrowListNav(e, '.node-list-item', list)) return;
+
+    const inField = Boolean((e.target as HTMLElement).closest('input, select, textarea'));
+    const noMod = !e.metaKey && !e.ctrlKey && !e.altKey;
+    if (noMod && !inField && !document.querySelector('.palette')) {
+      const k = e.key.toLowerCase();
+      if (e.key === '0') return e.preventDefault(), void canvas?.resetView();
+      if (e.key === '+' || e.key === '=') return e.preventDefault(), void canvas?.zoomBy(1.35);
+      if (e.key === '-') return e.preventDefault(), void canvas?.zoomBy(1 / 1.35);
+      if (e.key === '[') return e.preventDefault(), void root.querySelector<HTMLElement>('[data-act="toggle-filters"]')?.click();
+      if (k === 'l') {
+        e.preventDefault();
+        showList = !showList;
+        renderList();
+        if (showList) syncListSelection(true);
+        return;
+      }
+      if (e.key === '/') {
+        e.preventDefault();
+        if (!filtersOpen) setFiltersOpen(true);
+        const search = root.querySelector<HTMLInputElement>('[data-search]');
+        search?.focus();
+        search?.select();
+        return;
+      }
+      if (k === 'r') return e.preventDefault(), pickRandomRepo();
+      if (k === 'j' && store.selectedId != null) return e.preventDefault(), stepSelectedRepo(1);
+      if (k === 'k' && store.selectedId != null) return e.preventDefault(), stepSelectedRepo(-1);
+      if (e.key === '?') {
+        e.preventDefault();
+        showShortcuts = !showShortcuts;
+        renderShortcuts();
         return;
       }
     }
-    if (event.key !== 'Escape' || store.selectedId == null || document.querySelector('.palette')) return;
-    if ((event.target as HTMLElement).closest('input, select, textarea')) return;
-    store.select(null);
+    if (e.key !== 'Escape' || document.querySelector('.palette') || inField) return;
+    if (showShortcuts) {
+      showShortcuts = false;
+      renderShortcuts();
+    } else if (store.selectedId != null) store.select(null);
+    else if (window.innerWidth < 900 && filtersOpen) setFiltersOpen(false);
+    else if (showList) {
+      showList = false;
+      renderList();
+    }
   };
   window.addEventListener('keydown', onKey);
   cleanups.push(() => window.removeEventListener('keydown', onKey));
 
   let searchTimer = 0;
-  const onInput = (event: Event) => {
-    const target = event.target as HTMLInputElement;
+  const onInput = (e: Event) => {
+    const target = e.target as HTMLInputElement;
     if (!target.matches('[data-search]')) return;
+    const clearBtn = root.querySelector<HTMLElement>('[data-act="clear-search"]');
+    if (clearBtn) clearBtn.hidden = !target.value;
     window.clearTimeout(searchTimer);
     searchTimer = window.setTimeout(() => store.setFilters({ query: target.value }), 150);
   };
-  root.addEventListener('input', onInput);
-  cleanups.push(() => root.removeEventListener('input', onInput));
+  const onChange = (e: Event) => {
+    const target = e.target as HTMLSelectElement;
+    if (!target.matches('[data-list-sort]')) return;
+    listSort = target.value as typeof listSort;
+    renderList();
+    syncListSelection(false);
+  };
+  const onRailOver = (e: MouseEvent) => {
+    const tEl = e.target as HTMLElement;
+    const clusterBtn = tEl.closest<HTMLElement>('[data-act="toggle-cluster"]');
+    if (clusterBtn && root.contains(clusterBtn)) {
+      canvas?.setExternalNodeHover(null);
+      const id = Number(clusterBtn.dataset.id);
+      if (Number.isFinite(id)) canvas?.setExternalClusterHover(id);
+      return;
+    }
+    const listBtn = tEl.closest<HTMLElement>('.node-list-item');
+    if (listBtn && root.contains(listBtn)) {
+      canvas?.setExternalClusterHover(null);
+      const id = Number(listBtn.dataset.id);
+      if (Number.isFinite(id)) canvas?.setExternalNodeHover(id);
+      return;
+    }
+    canvas?.setExternalClusterHover(null);
+    canvas?.setExternalNodeHover(null);
+  };
+  const onRailLeave = () => {
+    canvas?.setExternalClusterHover(null);
+    canvas?.setExternalNodeHover(null);
+  };
 
+  root.addEventListener('input', onInput);
+  root.addEventListener('change', onChange);
+  root.addEventListener('mouseover', onRailOver);
+  root.addEventListener('mouseleave', onRailLeave);
   cleanups.push(
+    () => root.removeEventListener('input', onInput),
+    () => root.removeEventListener('change', onChange),
+    () => root.removeEventListener('mouseover', onRailOver),
+    () => root.removeEventListener('mouseleave', onRailLeave),
     attachTimelineBrush(
       root,
       () => store.data?.timeline ?? [],
@@ -606,6 +754,8 @@ export const mountGraph = (root: HTMLElement): (() => void) => {
 
   return () => {
     window.clearTimeout(searchTimer);
+    window.clearTimeout(hoverTimer);
+    window.clearTimeout(detailsClearTimer);
     cleanups.forEach((fn) => fn());
     canvas?.destroy();
   };

@@ -24,8 +24,8 @@ export const renderTimeline = (points: TimelinePoint[], range: [number, number] 
         (point, i) => html`<button type="button" class="timeline-bar" data-index="${i}"
           aria-pressed="${Boolean(range && inRange(i))}"
           aria-label="${monthLabel(point.date)}: ${t('search.repo_count', { count: point.count })}">
-          <span class="timeline-fill ${inRange(i) ? 'on' : ''} ${range && (i === range[0] || i === range[1]) ? 'edge' : ''}"
-            style="height:${BAR_MIN + (point.count / max) * (BAR_MAX - BAR_MIN)}px"></span>
+          <span class="timeline-fill ${point.count === 0 ? 'is-zero' : ''} ${inRange(i) ? 'on' : ''} ${range && (i === range[0] || i === range[1]) ? 'edge' : ''}"
+            style="height:${point.count === 0 ? 2 : BAR_MIN + (point.count / max) * (BAR_MAX - BAR_MIN)}px"></span>
           <span class="tooltip">
             <strong>${t('search.repo_count', { count: point.count })}</strong>
             <span>${monthLabel(point.date)}</span>

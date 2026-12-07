@@ -1,39 +1,47 @@
 import { avatarUrl, html, onAction, type Raw } from './html';
-import { t } from './i18n';
+import { getLang, setLang, t } from './i18n';
 import { icon } from './icons';
+import { avatarMarkup, highlightMatch, reducedMotion, repoNameMarkup } from './pages/common';
 import { currentRoute, navigate } from './router';
 import {
   buildLanguageFacets,
   buildTagFacets,
   matchesClusterSearch,
   matchesFacetSearch,
-  repoSearchMatcher,
   normalizeSearchQuery,
   paletteTarget,
   parseStarsThreshold,
+  rankRepoMatch,
+  repoSearchMatcher,
 } from './search';
 import { store } from './store';
+import { getTheme, setTheme } from './theme';
 import type { ClusterInfo, GraphNode } from './types';
 
-/** The palette shortcut as this platform writes it (the handler accepts both keys). */
 export const shortcutLabel = /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘K' : 'Ctrl K';
 
 type FilterType = 'all' | 'repos' | 'clusters' | 'languages' | 'tags';
+interface ActionDef {
+  id: string;
+  title: string;
+  keywords: string;
+  iconName: string;
+  run: () => void;
+}
 type Result =
   | { type: 'repo'; id: number; title: string; subtitle?: string | null; meta: string; data: GraphNode }
   | { type: 'cluster'; id: number; title: string; subtitle?: string | null; meta: string; data: ClusterInfo }
-  | { type: 'language'; id: string; title: string; subtitle: string; meta: string }
-  | { type: 'tag'; id: string; title: string; subtitle: string; meta: string };
+  | { type: 'language' | 'tag'; id: string; title: string; subtitle: string; meta: string }
+  | { type: 'action'; id: string; title: string; subtitle?: string; meta: string; iconName: string; run: () => void };
 
 const TYPE_LABELS: Record<Result['type'], string> = {
   repo: 'search.type_repo',
   cluster: 'search.type_cluster',
   language: 'search.type_language',
   tag: 'search.type_tag',
+  action: 'search.type_action',
 };
 const RECENT_KEY = 'nebula_recent_searches';
-const MAX_RECENT = 5;
-const MAX_RESULTS = 20;
 const STAR_RANGES = [1000, 10000, 50000];
 
 const loadRecent = (): string[] => {
@@ -43,13 +51,28 @@ const loadRecent = (): string[] => {
     return [];
   }
 };
-
 const saveRecent = (items: string[]) => {
   try {
     localStorage.setItem(RECENT_KEY, JSON.stringify(items));
   } catch {
-    // History stays in memory for this session.
+    // Keep session-only history when storage is unavailable.
   }
+};
+
+const buildActions = (): ActionDef[] => {
+  const nextTheme = document.documentElement.classList.contains('dark') ? 'light' : 'dark';
+  const nextLang = getLang() === 'zh' ? 'en' : 'zh';
+  const defs: [string, string, string, string, () => void][] = [
+    ['go-graph', 'search.action_graph', 'graph map home nebula 图谱 首页 星云', 'network', () => navigate('/')],
+    ['go-data', 'search.action_data', 'data table list csv 数据 表格 列表', 'table', () => navigate('/data')],
+    ['go-settings', 'search.action_settings', 'settings config site appearance 设置 配置 外观', 'sliders', () => navigate('/settings')],
+    ['toggle-theme', nextTheme === 'dark' ? 'search.action_theme_dark' : 'search.action_theme_light', `theme dark light mode appearance 主题 深色 浅色 暗黑 ${getTheme()}`, nextTheme === 'dark' ? 'moon' : 'sun', () => setTheme(nextTheme)],
+    ['toggle-lang', nextLang === 'zh' ? 'search.action_lang_zh' : 'search.action_lang_en', 'language english chinese zh en 语言 中文 英文', 'globe', () => setLang(nextLang)],
+    ['toggle-trajectories', 'search.action_toggle_trajectories', 'trajectories edges links lines 轨迹 连线 边', 'network', () => store.updateSettings({ showTrajectories: !store.settings.showTrajectories })],
+    ['toggle-avatars', 'search.action_toggle_avatars', 'avatars hq quality rendering 头像 高质量 渲染', 'sliders', () => store.updateSettings({ hqRendering: !store.settings.hqRendering })],
+    ['toggle-cluster-labels', 'search.action_toggle_cluster_labels', 'cluster labels territory names 聚类 标签 名称', 'tag', () => store.updateSettings({ showClusterLabels: !store.settings.showClusterLabels })],
+  ];
+  return defs.map(([id, label, keywords, iconName, run]) => ({ id, title: t(label), keywords, iconName, run }));
 };
 
 export const buildResults = (
@@ -59,92 +82,62 @@ export const buildResults = (
   filter: FilterType,
   searchText?: ReadonlyMap<number, string>,
 ): Result[] => {
-  const normalized = normalizeSearchQuery(query);
-  if (!normalized) return [];
-  const facetsOff = parseStarsThreshold(normalized) !== null;
+  const raw = normalizeSearchQuery(query);
+  if (!raw) return [];
+  const commandOnly = raw.startsWith('>');
+  const norm = commandOnly ? raw.slice(1).trim() : raw;
   const results: Result[] = [];
+  if (commandOnly || filter === 'all') {
+    const actions = buildActions().filter((a) => !norm || a.title.toLowerCase().includes(norm) || a.keywords.toLowerCase().includes(norm));
+    const toRes = (a: ActionDef): Result => ({ type: 'action', id: a.id, title: a.title, meta: '', iconName: a.iconName, run: a.run });
+    if (commandOnly) return actions.map(toRes);
+    if (norm.length >= 2) actions.slice(0, 3).forEach((a) => results.push(toRes(a)));
+  }
+  const facetsOff = parseStarsThreshold(norm) !== null;
   if (filter === 'all' || filter === 'repos') {
-    const matchesSearch = repoSearchMatcher(normalized);
-    for (const node of nodes) {
-      if (!matchesSearch(node, searchText?.get(node.id))) continue;
-      results.push({
-        type: 'repo',
-        id: node.id,
-        title: node.full_name,
-        subtitle: node.ai_summary || node.description,
-        meta: `${node.stargazers_count.toLocaleString()}${node.language ? ` · ${node.language}` : ''}`,
-        data: node,
-      });
-      if (results.length === MAX_RESULTS) break;
-    }
+    const match = repoSearchMatcher(norm);
+    nodes
+      .filter((n) => match(n, searchText?.get(n.id)))
+      .map((n) => ({ n, s: rankRepoMatch(n, norm) }))
+      .sort((a, b) => b.s - a.s || b.n.stargazers_count - a.n.stargazers_count)
+      .slice(0, 20)
+      .forEach(({ n }) =>
+        results.push({ type: 'repo', id: n.id, title: n.full_name, subtitle: n.ai_summary || n.description, meta: `${n.stargazers_count.toLocaleString()}${n.language ? ` · ${n.language}` : ''}`, data: n }),
+      );
   }
   if (facetsOff) return results;
   if (filter === 'all' || filter === 'clusters') {
-    clusters
-      .filter((cluster) => matchesClusterSearch(cluster, normalized))
-      .slice(0, 5)
-      .forEach((cluster) =>
-        results.push({
-          type: 'cluster',
-          id: cluster.id,
-          title: cluster.name || t('search.cluster_fallback_name', { id: cluster.id }),
-          subtitle: cluster.description,
-          meta: t('search.repo_count', { count: cluster.repo_count }),
-          data: cluster,
-        }),
-      );
+    clusters.filter((c) => matchesClusterSearch(c, norm)).slice(0, 5).forEach((c) =>
+      results.push({ type: 'cluster', id: c.id, title: c.name || t('search.cluster_fallback_name', { id: c.id }), subtitle: c.description, meta: t('search.repo_count', { count: c.repo_count }), data: c }),
+    );
   }
   if (filter === 'all' || filter === 'languages') {
-    buildLanguageFacets(nodes)
-      .filter(([lang]) => matchesFacetSearch(lang, normalized))
-      .slice(0, 5)
-      .forEach(([lang, count]) =>
-        results.push({
-          type: 'language',
-          id: lang,
-          title: lang,
-          subtitle: t('search.filter_by_language', { language: lang }),
-          meta: t('search.repo_count', { count }),
-        }),
-      );
+    buildLanguageFacets(nodes).filter(([l]) => matchesFacetSearch(l, norm)).slice(0, 5).forEach(([l, count]) =>
+      results.push({ type: 'language', id: l, title: l, subtitle: t('search.filter_by_language', { language: l }), meta: t('search.repo_count', { count }) }),
+    );
   }
   if (filter === 'all' || filter === 'tags') {
-    buildTagFacets(nodes)
-      .filter(([tag]) => matchesFacetSearch(tag, normalized))
-      .slice(0, 5)
-      .forEach(([tag, count]) =>
-        results.push({
-          type: 'tag',
-          id: tag,
-          title: tag,
-          subtitle: t('search.filter_by_tag'),
-          meta: t('search.repo_count', { count }),
-        }),
-      );
+    buildTagFacets(nodes).filter(([tag]) => matchesFacetSearch(tag, norm)).slice(0, 5).forEach(([tag, count]) =>
+      results.push({ type: 'tag', id: tag, title: tag, subtitle: t('search.filter_by_tag', { tag }), meta: t('search.repo_count', { count }) }),
+    );
   }
   return results;
 };
 
-const resultIcon = (result: Result): Raw => {
-  if (result.type === 'repo') {
-    const url = avatarUrl(result.data.owner_avatar_url, 48);
-    return url
-      ? html`<img class="avatar avatar-sm" src="${url}" alt="" loading="lazy" decoding="async" />`
-      : html`<span class="avatar avatar-sm avatar-fallback">${result.data.owner.charAt(0).toUpperCase()}</span>`;
-  }
-  if (result.type === 'cluster') return html`<span class="dot dot-xl" style="background:${result.data.color}"></span>`;
-  return html`<span class="accent">${icon(result.type === 'language' ? 'code' : 'tag')}</span>`;
+const resultIcon = (r: Result): Raw => {
+  if (r.type === 'repo') return avatarMarkup(r.data.owner, avatarUrl(r.data.owner_avatar_url, 48), 'avatar avatar-sm');
+  if (r.type === 'cluster') return html`<span class="dot dot-xl" style="background:${r.data.color}"></span>`;
+  return html`<span class="accent">${icon(r.type === 'action' ? r.iconName : r.type === 'language' ? 'code' : 'tag')}</span>`;
 };
 
 let open: (() => void) | null = null;
-
 export const openPalette = (): void => open?.();
 
-/** Cmd/Ctrl+K command palette over repos, clusters, languages, and tags. */
 export const initPalette = (): void => {
   const host = document.createElement('div');
   document.body.appendChild(host);
   let isOpen = false;
+  let closeTimer = 0;
   let query = '';
   let filter: FilterType = 'all';
   let selected = 0;
@@ -152,33 +145,64 @@ export const initPalette = (): void => {
   let recent = loadRecent();
   let previousFocus: HTMLElement | null = null;
 
-  const addRecent = (value: string) => {
-    if (!value.trim()) return;
-    recent = [value, ...recent.filter((item) => item !== value)].slice(0, MAX_RECENT);
+  const addRecent = (v: string) => {
+    if (!v.trim()) return;
+    recent = [v, ...recent.filter((item) => item !== v)].slice(0, 5);
     saveRecent(recent);
   };
 
   const close = () => {
+    if (!isOpen) return;
     isOpen = false;
-    host.innerHTML = '';
+    window.clearTimeout(closeTimer);
     previousFocus?.focus();
+    const els = [...host.querySelectorAll<HTMLElement>('.palette-backdrop, .palette')];
+    if (!els.length || reducedMotion()) {
+      host.innerHTML = '';
+      return;
+    }
+    els.forEach((el) => {
+      el.classList.add('is-exiting');
+      el.inert = true;
+    });
+    closeTimer = window.setTimeout(() => {
+      if (!isOpen) host.innerHTML = '';
+    }, 160);
   };
 
   const go = (params: Record<string, string>) => navigate(paletteTarget(currentRoute().path), params);
 
-  const goSearch = (value: string, facet: 'search' | 'language' = 'search') => {
-    addRecent(query || value);
+  const goSearch = (v: string, facet: 'search' | 'language' = 'search') => {
+    addRecent(query || v);
     close();
-    go(facet === 'language' ? { language: value } : { q: value });
+    go(facet === 'language' ? { language: v } : { q: v });
   };
 
-  const choose = (result: Result) => {
+  const choose = (r: Result) => {
+    if (r.type === 'action') {
+      close();
+      r.run();
+      return;
+    }
     addRecent(query);
     close();
-    if (result.type === 'repo') go({ node: String(result.data.id) });
-    else if (result.type === 'cluster') go({ cluster: String(result.data.id) });
-    else if (result.type === 'language') go({ language: result.title });
-    else go({ q: result.title });
+    if (r.type === 'repo') go({ node: String(r.data.id) });
+    else if (r.type === 'cluster') go({ cluster: String(r.data.id) });
+    else if (r.type === 'language') go({ language: r.title });
+    else go({ q: r.title });
+  };
+
+  const syncSelection = () => {
+    const body = host.querySelector<HTMLElement>('[data-region="body"]');
+    const input = host.querySelector<HTMLInputElement>('[data-input]');
+    if (!body) return;
+    if (!results.length || !query.trim()) {
+      input?.removeAttribute('aria-activedescendant');
+      return;
+    }
+    body.querySelectorAll<HTMLElement>('.palette-item').forEach((el, i) => el.setAttribute('aria-selected', String(i === selected)));
+    input?.setAttribute('aria-activedescendant', `palette-option-${selected}`);
+    body.querySelector(`[data-index="${selected}"]`)?.scrollIntoView({ block: 'nearest' });
   };
 
   const renderBody = () => {
@@ -187,53 +211,49 @@ export const initPalette = (): void => {
     if (!body || !footer) return;
     results = buildResults(store.nodes, store.data?.clusters ?? [], query, filter, store.repoSearchText);
     selected = Math.min(selected, Math.max(results.length - 1, 0));
-    footer.textContent = results.length ? `${results.length} ${t('search.results')}` : '';
+    footer.textContent = results.length ? t('search.results_count', { count: results.length }) : '';
     body.setAttribute('role', results.length ? 'listbox' : 'presentation');
+    const clearBtn = host.querySelector<HTMLElement>('[data-act="clear-query"]');
+    if (clearBtn) clearBtn.hidden = !query;
 
     if (!query.trim()) {
-      const nodes = store.nodes;
+      const topLangs = buildLanguageFacets(store.nodes, 5);
+      const topTags = buildTagFacets(store.nodes, 6);
       body.innerHTML = html`<div class="palette-empty">
-        ${recent.length
-          ? html`<div>
-              <div class="palette-section-head"><span class="eyebrow">${t('search.recent')}</span>
-                <button class="link-btn xsmall" data-act="clear-recent">${t('common.clear')}</button></div>
-              <div class="chips">${recent.map((item) => html`<button class="chip" data-act="fill" data-value="${item}">${icon('clock')}${item}</button>`)}</div>
-            </div>`
-          : ''}
-        <div>
-          <span class="eyebrow">${t('search.quickFilters')}</span>
-          <div class="chips">${buildLanguageFacets(nodes, 5).map(
-            ([lang, count]) => html`<button class="chip chip-accent" data-act="fill" data-value="${lang}">${icon('code')}${lang}<span class="chip-count">${count}</span></button>`,
-          )}</div>
-          <div class="chips">${buildTagFacets(nodes, 6).map(
-            ([tag, count]) => html`<button class="chip chip-accent" data-act="fill" data-value="${tag}">${icon('tag')}${tag}<span class="chip-count">${count}</span></button>`,
-          )}</div>
-          <div class="chips">${STAR_RANGES.map(
-            (min) => html`<button class="chip chip-accent" data-act="stars" data-value="${min}">${icon('star')}${min / 1000}k+</button>`,
-          )}</div>
-        </div>
+        ${recent.length ? html`<div class="palette-group"><div class="palette-section-head"><span class="eyebrow">${t('search.recent')}</span><button class="link-btn small" data-act="clear-recent">${t('common.clear')}</button></div><div class="chips">${recent.map((item) => html`<button class="chip" data-act="fill" data-value="${item}">${icon('clock')}${item}</button>`)}</div></div>` : ''}
+        ${topLangs.length ? html`<div class="palette-group"><span class="eyebrow">${t('search.quick_languages')}</span><div class="chips">${topLangs.map(([l, c]) => html`<button class="chip chip-accent" data-act="fill" data-value="${l}">${icon('code')}${l}<span class="chip-count tabular">${c}</span></button>`)}</div></div>` : ''}
+        ${topTags.length ? html`<div class="palette-group"><span class="eyebrow">${t('search.quick_tags')}</span><div class="chips">${topTags.map(([tag, c]) => html`<button class="chip chip-accent" data-act="fill" data-value="${tag}">${icon('tag')}${tag}<span class="chip-count tabular">${c}</span></button>`)}</div></div>` : ''}
+        <div class="palette-group"><span class="eyebrow">${t('search.quick_stars')}</span><div class="chips">${STAR_RANGES.map((min) => html`<button class="chip chip-accent" data-act="stars" data-value="${min}">${icon('star')}${min / 1000}k+</button>`)}</div></div>
+        <div class="palette-group"><span class="eyebrow">${t('search.quick_actions')}</span><div class="chips">${buildActions().slice(0, 5).map((a) => html`<button class="chip chip-accent" data-act="run-action" data-id="${a.id}">${icon(a.iconName)}${a.title}</button>`)}</div></div>
       </div>`.value;
+      syncSelection();
       return;
     }
+    const clean = query.trim().startsWith('>') ? query.trim().slice(1).trim() : query.trim();
     body.innerHTML = results.length
       ? html`${results.map(
-          (result, index) => html`<button class="palette-item" role="option" id="palette-option-${index}" data-act="choose"
-            data-index="${index}" aria-selected="${index === selected}">
-            ${resultIcon(result)}
+          (r, i) => html`<button class="palette-item" role="option" id="palette-option-${i}" data-act="choose" data-index="${i}" aria-selected="${i === selected}">
+            ${resultIcon(r)}
             <span class="palette-item-body">
-              <span class="palette-item-title"><span class="truncate strong">${result.title}</span><span class="type-tag">${t(TYPE_LABELS[result.type])}</span></span>
-              ${result.subtitle ? html`<span class="muted small truncate">${result.subtitle}</span>` : ''}
+              <span class="palette-item-title">${r.type === 'repo' ? html`<span class="truncate strong">${repoNameMarkup(r.data.owner, r.data.name)}</span>` : html`<span class="truncate strong">${highlightMatch(r.title, clean)}</span>`}<span class="type-tag">${t(TYPE_LABELS[r.type])}</span></span>
+              ${r.subtitle ? html`<span class="muted small truncate">${highlightMatch(r.subtitle, clean)}</span>` : ''}
             </span>
-            <span class="stars palette-meta muted xsmall nowrap tabular">${result.type === 'repo' ? icon('star') : ''}${result.meta}</span>
+            <span class="stars palette-meta muted small nowrap tabular">${r.type === 'repo' ? icon('star') : ''}${r.meta}</span>
             <span class="palette-arrow">${icon('arrowRight')}</span>
           </button>`,
         )}`.value
-      : html`<div class="pad"><p class="small">${t('search.noResults')} "${query}"</p><p class="muted xsmall">${t('search.tryDifferent')}</p></div>`.value;
-    body.setAttribute('aria-activedescendant', `palette-option-${selected}`);
-    body.querySelector(`[data-index="${selected}"]`)?.scrollIntoView({ block: 'nearest' });
+      : html`<div class="pad"><p class="small">${t('search.noResults', { query: query.trim() })}</p><p class="muted small">${t('search.tryDifferent')}</p></div>`.value;
+    syncSelection();
   };
 
-  const render = () => {
+  open = () => {
+    if (isOpen) return;
+    window.clearTimeout(closeTimer);
+    isOpen = true;
+    previousFocus = document.activeElement as HTMLElement | null;
+    query = '';
+    filter = 'all';
+    selected = 0;
     const filters: [FilterType, string][] = [
       ['all', t('search.all')],
       ['repos', t('search.repos')],
@@ -245,93 +265,96 @@ export const initPalette = (): void => {
       <div class="palette" role="dialog" aria-modal="true" aria-label="${t('search.placeholder')}">
         <div class="palette-input">
           ${icon('search')}
-          <input type="text" data-input placeholder="${t('search.placeholder')}" aria-label="${t('search.placeholder')}" />
+          <input type="text" data-input role="combobox" aria-autocomplete="list" aria-expanded="true" aria-controls="palette-listbox" placeholder="${t('search.placeholder')}" aria-label="${t('search.placeholder')}" />
+          <button type="button" class="link-btn small palette-clear" data-act="clear-query" hidden>${t('common.clear')}</button>
           <kbd class="hide-sm">${shortcutLabel}</kbd>
           <button class="btn btn-ghost btn-icon btn-sm" data-act="close" aria-label="${t('common.close')}">${icon('x')}</button>
         </div>
         <div class="palette-filters toggle-group">${filters.map(
-          ([key, label]) => html`<button class="toggle-item" data-act="filter" data-value="${key}" aria-pressed="${filter === key}">${label}</button>`,
+          ([k, label]) => html`<button class="toggle-item" data-act="filter" data-value="${k}" aria-pressed="${filter === k}">${label}</button>`,
         )}</div>
-        <div class="palette-body" data-region="body"></div>
-        <div class="palette-footer xsmall muted">
+        <div class="palette-body" id="palette-listbox" data-region="body"></div>
+        <div class="palette-footer small muted">
           <span><kbd>↑↓</kbd>${t('search.navigate')}</span>
           <span><kbd>↵</kbd>${t('search.select')}</span>
           <span><kbd>esc</kbd>${t('search.close')}</span>
-          <span class="grow"></span><span data-region="count"></span>
+          <span class="grow"></span><span class="tabular" data-region="count"></span>
         </div>
       </div>`.value;
     const input = host.querySelector<HTMLInputElement>('[data-input]')!;
-    input.value = query;
     renderBody();
     input.focus();
   };
 
-  open = () => {
-    if (isOpen) return;
-    isOpen = true;
-    previousFocus = document.activeElement as HTMLElement | null;
-    query = '';
-    filter = 'all';
+  const setQuery = (next: string) => {
+    query = next;
+    const input = host.querySelector<HTMLInputElement>('[data-input]');
+    if (input) {
+      input.value = next;
+      input.focus();
+    }
     selected = 0;
-    render();
+    renderBody();
   };
 
   onAction(host, 'click', {
     close,
-    filter: (button) => {
-      filter = button.dataset.value as FilterType;
-      host.querySelectorAll('[data-act="filter"]').forEach((el) => el.setAttribute('aria-pressed', String(el === button)));
+    filter: (btn) => {
+      filter = btn.dataset.value as FilterType;
+      host.querySelectorAll('[data-act="filter"]').forEach((el) => el.setAttribute('aria-pressed', String(el === btn)));
       renderBody();
     },
-    fill: (button) => {
-      query = button.dataset.value!;
-      host.querySelector<HTMLInputElement>('[data-input]')!.value = query;
-      selected = 0;
-      renderBody();
-    },
-    stars: (button) => goSearch(`stars:>${button.dataset.value}`),
+    fill: (btn) => setQuery(btn.dataset.value!),
+    'clear-query': () => setQuery(''),
+    stars: (btn) => goSearch(`stars:>${btn.dataset.value}`),
     'clear-recent': () => {
       recent = [];
       saveRecent(recent);
       renderBody();
     },
-    choose: (button) => choose(results[Number(button.dataset.index)]),
+    choose: (btn) => choose(results[Number(btn.dataset.index)]),
+    'run-action': (btn) => {
+      const action = buildActions().find((a) => a.id === btn.dataset.id);
+      if (!action) return;
+      close();
+      action.run();
+    },
   });
 
-  host.addEventListener('input', (event) => {
-    query = (event.target as HTMLInputElement).value;
+  host.addEventListener('input', (e) => {
+    query = (e.target as HTMLInputElement).value;
     selected = 0;
     renderBody();
   });
 
-  window.addEventListener('keydown', (event) => {
-    if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
-      event.preventDefault();
+  window.addEventListener('keydown', (e) => {
+    if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+      e.preventDefault();
       if (isOpen) close();
       else open?.();
       return;
     }
     if (!isOpen) return;
-    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
-      event.preventDefault();
-      selected = Math.max(0, Math.min(results.length - 1, selected + (event.key === 'ArrowDown' ? 1 : -1)));
-      renderBody();
-    } else if (event.key === 'Enter') {
-      event.preventDefault();
+    const inInput = document.activeElement instanceof HTMLInputElement && host.contains(document.activeElement);
+    if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && inInput && results.length) {
+      e.preventDefault();
+      selected = Math.max(0, Math.min(results.length - 1, selected + (e.key === 'ArrowDown' ? 1 : -1)));
+      syncSelection();
+    } else if (e.key === 'Enter' && inInput) {
+      e.preventDefault();
       if (results[selected]) choose(results[selected]);
       else if (query.trim()) goSearch(query.trim());
-    } else if (event.key === 'Escape') {
-      event.preventDefault();
+    } else if (e.key === 'Escape') {
+      e.preventDefault();
       close();
-    } else if (event.key === 'Tab') {
-      // Keep focus inside the dialog.
-      const focusable = [...host.querySelectorAll<HTMLElement>('input, button')];
-      const index = focusable.indexOf(document.activeElement as HTMLElement);
-      if (event.shiftKey && index <= 0) {
-        event.preventDefault();
+    } else if (e.key === 'Tab') {
+      const focusable = [...host.querySelectorAll<HTMLElement>('input, button')].filter((el) => !el.hidden);
+      const idx = focusable.indexOf(document.activeElement as HTMLElement);
+      if (e.shiftKey && idx <= 0) {
+        e.preventDefault();
         focusable[focusable.length - 1]?.focus();
-      } else if (!event.shiftKey && index === focusable.length - 1) {
-        event.preventDefault();
+      } else if (!e.shiftKey && idx === focusable.length - 1) {
+        e.preventDefault();
         focusable[0]?.focus();
       }
     }

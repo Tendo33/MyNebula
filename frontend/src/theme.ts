@@ -1,3 +1,5 @@
+import { site } from './site';
+
 export type ThemePreference = 'light' | 'dark' | 'system';
 
 const STORAGE_KEY = 'nebula_theme';
@@ -23,6 +25,14 @@ const apply = () => {
   const resolved = resolve(preference);
   document.documentElement.classList.toggle('dark', resolved === 'dark');
   document.documentElement.style.colorScheme = resolved;
+  const color = resolved === 'dark' ? '#0a0a0a' : site.themeColor;
+  const metas = [...document.querySelectorAll<HTMLMetaElement>('meta[name="theme-color"]')];
+  if (metas.length) {
+    // Keep a single unconditional theme-color tag synced to the active app theme (even when overriding OS preference).
+    metas[0].removeAttribute('media');
+    metas[0].content = color;
+    for (let i = 1; i < metas.length; i += 1) metas[i].remove();
+  }
 };
 
 export const initTheme = (): void => {

@@ -61,8 +61,10 @@ jobs:
       - uses: actions/cache@v4
         with:
           path: data/cache.json.gz
-          key: nebula-cache-${{ github.run_id }}
-          restore-keys: nebula-cache-
+          key: nebula-cache-v2-${{ github.run_id }}
+          restore-keys: |
+            nebula-cache-v2-
+            nebula-cache-
 
       - name: Sync stars and export graph
         env:

@@ -8,13 +8,12 @@
  */
 
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
-import { dirname } from 'node:path';
+import { existsSync, readFileSync, statSync } from 'node:fs';
 import { parseArgs } from 'node:util';
 import { gunzipSync, gzipSync } from 'node:zlib';
 
 import { deduplicateNames, detectCommunities, GROUP_ALGO, matchPrevious, tagNames, type ClusterInfo } from './cluster.ts';
-import { analyze, normalizeTags, writeSite, type Analysis } from './graph.ts';
+import { analyze, atomicWrite, decodeF32, encodeF32, normalizeTags, writeSite, type Analysis, type GraphIndex } from './graph.ts';
 import type { Lang } from './prompts.ts';
 import { ai, embeddingText, github, pool } from './remote.ts';
 
@@ -41,7 +40,7 @@ export interface Repo {
   readme_sha?: string | null;
   ai_summary?: string;
   ai_tags?: string[];
-  embedding?: number[];
+  embedding?: number[] | Float32Array;
 }
 
 export interface State {
@@ -52,6 +51,8 @@ export interface State {
   /** Scoring input for `graph_edges`. Absent until one analyze has been saved. */
   graph_key?: string;
   graph_edges?: [number, number, number][];
+  /** Compact incremental top-K index for O(Δ·N) updates when a few repos change. */
+  graph_index?: GraphIndex;
   /** `maxClusters` and the grouping algorithm used when `clusters` was last built. */
   graph_max_clusters?: number;
   graph_group_algo?: number;
@@ -79,7 +80,10 @@ export interface Settings {
 export const loadSettings = (): Settings => {
   if (existsSync('.env')) process.loadEnvFile('.env');
   const env = (name: string, fallback = '') => process.env[name]?.trim() || fallback;
-  const int = (name: string, fallback: number) => Number.parseInt(env(name), 10) || fallback;
+  const int = (name: string, fallback: number) => {
+    const parsed = Number.parseInt(env(name), 10);
+    return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
+  };
   return {
     githubToken: env('GITHUB_TOKEN'),
     embeddingApiKey: env('EMBEDDING_API_KEY'),
@@ -100,36 +104,129 @@ export const loadSettings = (): Settings => {
   };
 };
 
-/** Older caches stored one numeric list id per repo, assigned by list order. */
-const migrateLists = (state: State & { repos: Record<string, Repo & { star_list_id?: number | null }> }): State => {
+const MAGIC = Buffer.from('MN01', 'ascii');
+
+interface EmbPack {
+  dim: number;
+  keys: string[];
+  data?: string;
+  slab_sha256?: string;
+}
+
+/** Older caches stored one numeric list id per repo or JSON float arrays for embeddings. */
+const migrateState = (
+  state: State & {
+    repos: Record<string, Repo & { star_list_id?: number | null; emb_f32?: string }>;
+    emb_pack?: EmbPack;
+  },
+  rawSlab?: Float32Array,
+): State => {
   state.star_lists = state.star_lists.map((list) => ({ ...list, id: String(list.id) }));
+  if (state.emb_pack && state.emb_pack.dim > 0 && Array.isArray(state.emb_pack.keys)) {
+    const { dim, keys, data } = state.emb_pack;
+    const flat = rawSlab ?? (data ? decodeF32(data) : null);
+    if (!flat || flat.length !== keys.length * dim) {
+      throw new Error(`Truncated or mismatched embedding slab (expected ${keys.length * dim} floats, got ${flat?.length ?? 0})`);
+    }
+    for (let i = 0; i < keys.length; i += 1) {
+      const repo = state.repos[keys[i]];
+      if (repo) repo.embedding = flat.subarray(i * dim, (i + 1) * dim);
+    }
+    delete state.emb_pack;
+  }
   for (const repo of Object.values(state.repos)) {
     if (!Array.isArray(repo.star_list_ids)) {
       const legacy = repo.star_list_id;
       repo.star_list_ids = legacy != null && legacy !== -1 ? [String(legacy)] : [];
     }
     delete repo.star_list_id;
+    if (typeof repo.emb_f32 === 'string') {
+      repo.embedding = decodeF32(repo.emb_f32);
+      delete repo.emb_f32;
+    }
   }
   return state;
 };
 
 export const loadState = (path: string): State => {
   if (existsSync(path)) {
-    const state = JSON.parse(gunzipSync(readFileSync(path)).toString('utf8'));
-    if (state.version === CACHE_VERSION) return migrateLists(state);
+    let state: State & { emb_pack?: EmbPack };
+    let rawSlab: Float32Array | undefined;
+    try {
+      const file = readFileSync(path);
+      if (file.length >= 8 && file[0] === MAGIC[0] && file[1] === MAGIC[1] && file[2] === MAGIC[2] && file[3] === MAGIC[3]) {
+        const metaLen = file.readUInt32LE(4);
+        if (8 + metaLen > file.length) throw new Error('Truncated MN01 cache header');
+        state = JSON.parse(gunzipSync(file.subarray(8, 8 + metaLen)).toString('utf8'));
+        const slabBytes = file.subarray(8 + metaLen);
+        const pack = state.emb_pack;
+        if (pack) {
+          const expectedBytes = pack.dim * pack.keys.length * 4;
+          if (slabBytes.byteLength !== expectedBytes) {
+            throw new Error(`MN01 slab length mismatch (${slabBytes.byteLength} != ${expectedBytes})`);
+          }
+          if (pack.slab_sha256) {
+            const actual = createHash('sha256').update(slabBytes).digest('hex');
+            if (actual !== pack.slab_sha256) throw new Error('MN01 slab checksum mismatch');
+          }
+          const aligned = new Uint8Array(slabBytes.byteLength);
+          aligned.set(slabBytes);
+          rawSlab = new Float32Array(aligned.buffer, 0, pack.dim * pack.keys.length);
+        }
+      } else {
+        state = JSON.parse(gunzipSync(file).toString('utf8'));
+      }
+      if (state.version === CACHE_VERSION) return migrateState(state, rawSlab);
+    } catch (err) {
+      throw new Error(`Cache file "${path}" is unreadable or corrupted: ${err instanceof Error ? err.message : String(err)}`);
+    }
     log(`Ignoring cache with unknown version: ${path}`);
   }
   return { version: CACHE_VERSION, repos: {}, clusters: {}, star_lists: [] };
 };
 
 export const saveState = (state: State, path: string) => {
-  mkdirSync(dirname(path), { recursive: true });
-  // A private temp name so two local syncs cannot overwrite one half-written file.
-  const tmp = `${path}.${process.pid}.tmp`;
-  // Level 1: a full sync rewrites every embedding, and the default level spends
-  // most of its time shrinking an already-random payload by a small fraction.
-  writeFileSync(tmp, gzipSync(JSON.stringify(state), { level: 1 }));
-  renameSync(tmp, path);
+  // Hybrid MN01 format: gzip only JSON metadata (~3ms) + checksummed raw Float32 embedding slab (~2ms).
+  const entries = Object.entries(state.repos);
+  const firstDim = entries.find(([, r]) => r.embedding?.length)?.[1].embedding?.length ?? 0;
+  const packKeys: string[] = [];
+  if (firstDim > 0) {
+    for (const [k, repo] of entries) {
+      if (repo.embedding?.length === firstDim) packKeys.push(k);
+    }
+  }
+  const flat = firstDim > 0 && packKeys.length > 0 ? new Float32Array(packKeys.length * firstDim) : null;
+  const packedRepos: Record<string, unknown> = {};
+  let packIdx = 0;
+  for (const [k, repo] of entries) {
+    const emb = repo.embedding;
+    if (emb?.length) {
+      const { embedding: _drop, ...rest } = repo;
+      if (flat && emb.length === firstDim) {
+        flat.set(emb, packIdx * firstDim);
+        packIdx += 1;
+        packedRepos[k] = rest;
+      } else {
+        packedRepos[k] = { ...rest, emb_f32: encodeF32(emb) };
+      }
+    } else {
+      packedRepos[k] = repo;
+    }
+  }
+  const slab = flat ? Buffer.from(flat.buffer, flat.byteOffset, flat.byteLength) : Buffer.alloc(0);
+  const wire: Record<string, unknown> = { ...state, repos: packedRepos };
+  if (flat && packKeys.length > 0) {
+    wire.emb_pack = {
+      dim: firstDim,
+      keys: packKeys,
+      slab_sha256: createHash('sha256').update(slab).digest('hex'),
+    };
+  }
+  const metaGz = gzipSync(JSON.stringify(wire), { level: 1 });
+  const header = Buffer.allocUnsafe(8);
+  MAGIC.copy(header, 0);
+  header.writeUInt32LE(metaGz.byteLength, 4);
+  atomicWrite(path, Buffer.concat([header, metaGz, slab]));
 };
 
 const fingerprint = (repo: Pick<Repo, 'description' | 'topics'>, readmeSha: string) =>
@@ -149,16 +246,16 @@ export const contentHash = (repo: Pick<Repo, 'description' | 'topics' | 'readme_
  * new fingerprint without discarding a summary that was already paid for.
  * A lookup that did not run leaves the previous fingerprint alone.
  */
-export const applyContentHash = (repo: Repo, observed: boolean, full: boolean): boolean => {
+export const applyContentHash = (repo: Repo, observed: boolean, full: boolean, needsSummary = false): boolean => {
   const legacy = legacyContentHash(repo);
   // Until one lookup succeeds, the old fingerprint stays, even across description edits.
   const tracked = observed || repo.readme_sha !== undefined;
   const digest = tracked ? contentHash(repo) : legacy;
   if (!full && observed && repo.hash === legacy && digest !== legacy) {
     repo.hash = digest;
-    return !repo.embedding?.length;
+    return !repo.embedding?.length || (needsSummary && !repo.ai_summary);
   }
-  return markForEnrichment(repo, digest, full);
+  return markForEnrichment(repo, digest, full, needsSummary);
 };
 
 const hostAllowlist = (raw: string | undefined): string[] =>
@@ -194,7 +291,7 @@ export const checkApiHosts = (
  * Changed content (or `--full`) drops the summary, tags, and embedding; a repo
  * that merely lost its embedding (a failed batch) keeps its paid summary.
  */
-export const markForEnrichment = (repo: Repo, digest: string, full: boolean): boolean => {
+export const markForEnrichment = (repo: Repo, digest: string, full: boolean, needsSummary = false): boolean => {
   const changed = full || repo.hash !== digest;
   if (changed) {
     delete repo.ai_summary;
@@ -202,14 +299,14 @@ export const markForEnrichment = (repo: Repo, digest: string, full: boolean): bo
     delete repo.embedding;
   }
   repo.hash = digest;
-  return changed || !repo.embedding?.length;
+  return changed || !repo.embedding?.length || (needsSummary && !repo.ai_summary);
 };
 
 /** Refresh metadata from GitHub; returns keys of repos that need enrichment. */
 const fetchStars = async (state: State, settings: Settings, full: boolean): Promise<string[]> => {
   if (!settings.githubToken) throw new Error('GITHUB_TOKEN is not set');
   const gh = github(settings.githubToken);
-  const [starred, lists] = [await gh.starred(), await gh.starLists()];
+  const [starred, lists] = await Promise.all([gh.starred(), gh.starLists()]);
 
   const previous = state.repos;
   const repos: Record<string, Repo> = {};
@@ -221,13 +318,14 @@ const fetchStars = async (state: State, settings: Settings, full: boolean): Prom
   } catch (err) {
     log('README identities unavailable, hashing description and topics only:', String(err));
   }
+  const needsSummary = Boolean(settings.llmApiKey);
   for (const meta of starred) {
     const key = String(meta.id);
     const prior = previous[key];
     const repo = { ...prior, ...meta, star_list_ids: prior?.star_list_ids ?? [] } as Repo;
     const observed = identities?.has(repo.full_name) ?? false;
     if (observed) repo.readme_sha = identities?.get(repo.full_name) ?? null;
-    if (applyContentHash(repo, observed, full)) dirty.push(key);
+    if (applyContentHash(repo, observed, full, needsSummary)) dirty.push(key);
     repos[key] = repo;
   }
   const removed = Object.keys(previous).filter((k) => !(k in repos)).length;
@@ -274,6 +372,8 @@ export const enrich = async (state: State, settings: Settings, keys: string[]): 
   const gh = github(settings.githubToken);
   const model = ai(settings);
   let failed = 0;
+  let attemptedEmbed = 0;
+  let summaryFailed = 0;
   for (let start = 0; start < pending.length; start += settings.batchSize) {
     const batch = pending.slice(start, start + settings.batchSize).map((k) => state.repos[k]);
     const readmes = await gh.readmes(
@@ -284,23 +384,34 @@ export const enrich = async (state: State, settings: Settings, keys: string[]): 
     if (wantsSummary) {
       const unsummarized = batch.filter((repo) => !repo.ai_summary);
       await pool(unsummarized, settings.llmConcurrency, async (repo) => {
-        [repo.ai_summary, repo.ai_tags] = await model.summarize(repo, readmes.get(repo.full_name));
+        const result = await model.summarize(repo, readmes.get(repo.full_name));
+        if (result) {
+          [repo.ai_summary, repo.ai_tags] = result;
+        } else {
+          summaryFailed += 1;
+        }
       });
     }
     if (wantsEmbedding) {
       const unembedded = batch.filter((repo) => !repo.embedding?.length);
-      try {
-        const vectors = await model.embed(unembedded.map((r) => embeddingText(r, readmes.get(r.full_name))));
-        unembedded.forEach((repo, i) => (repo.embedding = vectors[i].map((v) => Math.round(v * 1e6) / 1e6)));
-      } catch (err) {
-        failed += unembedded.length;
-        log(`Embedding batch failed (${unembedded.length} repos):`, String(err));
+      if (unembedded.length) {
+        attemptedEmbed += unembedded.length;
+        try {
+          const vectors = await model.embed(unembedded.map((r) => embeddingText(r, readmes.get(r.full_name))));
+          unembedded.forEach((repo, i) => (repo.embedding = vectors[i].map((v) => Math.round(v * 1e6) / 1e6)));
+        } catch (err) {
+          failed += unembedded.length;
+          log(`Embedding batch failed (${unembedded.length} repos):`, String(err));
+        }
       }
     }
     saveState(state, settings.cachePath);
     log(`Enriched ${Math.min(start + batch.length, pending.length)}/${pending.length}`);
   }
-  if (wantsEmbedding && failed === pending.length) throw new Error('Every embedding batch failed; check EMBEDDING_* settings');
+  if (summaryFailed) log(`${summaryFailed} repos failed to summarize and will be retried next run`);
+  if (wantsEmbedding && attemptedEmbed > 0 && failed === attemptedEmbed) {
+    throw new Error('Every embedding batch failed; check EMBEDDING_* settings');
+  }
   return failed;
 };
 
@@ -327,22 +438,24 @@ export const assignClusters = async (
   );
   const model = llmNames && settings.llmApiKey ? ai(settings) : null;
 
-  const entries: (ClusterInfo & { id: number })[] = [];
-  for (const [i, [id, prior]] of matched.entries()) {
+  const entries: (ClusterInfo & { id: number })[] = new Array(matched.length);
+  const tasks = matched.map(([id, prior], i) => ({ i, id, prior }));
+  await pool(tasks, model ? settings.llmConcurrency : 1, async ({ i, id, prior }) => {
     let named: [string, string | null, string[]] | null = null;
     if (model) {
-      named = prior?.named_by === 'llm' ? [prior.name, prior.description, prior.keywords] : await model.nameCluster(membersOf[i], entries.map((e) => e.name));
+      const siblings = fallback.filter((_, j) => j !== i).map(([n]) => n);
+      named = prior?.named_by === 'llm' ? [prior.name, prior.description, prior.keywords] : await model.nameCluster(membersOf[i], siblings);
     }
     const [name, description, keywords] = named ?? fallback[i];
-    entries.push({
+    entries[i] = {
       id,
       name,
       description,
       keywords: keywords ?? [],
       members: membersOf[i].map((r) => r.id).sort((a, b) => a - b),
       named_by: named ? 'llm' : 'tags',
-    });
-  }
+    };
+  });
   state.clusters = Object.fromEntries(deduplicateNames(entries).map(({ id, ...info }) => [String(id), info]));
   state.graph_max_clusters = settings.maxClusters;
   state.graph_group_algo = GROUP_ALGO;
@@ -366,6 +479,43 @@ export const shouldReuseClusters = (
   !reset &&
   !(llmNames && Object.values(state.clusters).some((cluster) => cluster.named_by !== 'llm'));
 
+export interface CacheStats {
+  repos: number;
+  summarized: number;
+  embedded: number;
+  embeddingDims: number[];
+  clusters: number;
+  llmClusters: number;
+  starLists: number;
+  cachedEdges: number;
+}
+
+/** Pure summary of cache health without touching network or disk. */
+export const summarizeState = (state: State): CacheStats => {
+  const repos = Object.values(state.repos);
+  const dims = new Set<number>();
+  let summarized = 0;
+  let embedded = 0;
+  for (const repo of repos) {
+    if (repo.ai_summary?.trim()) summarized += 1;
+    if (repo.embedding?.length) {
+      embedded += 1;
+      dims.add(repo.embedding.length);
+    }
+  }
+  const clusters = Object.values(state.clusters);
+  return {
+    repos: repos.length,
+    summarized,
+    embedded,
+    embeddingDims: [...dims].sort((a, b) => a - b),
+    clusters: clusters.length,
+    llmClusters: clusters.filter((c) => c.named_by === 'llm').length,
+    starLists: state.star_lists.length,
+    cachedEdges: state.graph_edges?.length ?? 0,
+  };
+};
+
 const main = async () => {
   const { values, positionals } = parseArgs({
     // Some runners forward a literal `--`; drop it so flags after it still parse.
@@ -375,24 +525,53 @@ const main = async () => {
       full: { type: 'boolean', default: false },
       recluster: { type: 'boolean', default: false },
       'llm-names': { type: 'boolean', default: false },
+      'dry-run': { type: 'boolean', default: false },
       'max-clusters': { type: 'string' },
     },
   });
   const command = positionals[0];
-  if ((command !== 'sync' && command !== 'export') || positionals.length > 1) {
-    console.error('usage: node pipeline/sync.ts <sync|export> [--full] [--recluster] [--llm-names] [--max-clusters N]');
+  if ((command !== 'sync' && command !== 'export' && command !== 'stats') || positionals.length > 1) {
+    console.error('usage: node pipeline/sync.ts <sync|export|stats> [--full] [--recluster] [--llm-names] [--dry-run] [--max-clusters N]');
     process.exit(2);
   }
   const settings = loadSettings();
-  checkApiHosts(settings, { ci: process.env.GITHUB_ACTIONS === 'true', allowlist: hostAllowlist(process.env.ALLOWED_API_HOSTS) });
-  if (values['max-clusters']) settings.maxClusters = Number(values['max-clusters']);
+  if (command === 'stats') {
+    const exists = existsSync(settings.cachePath);
+    const state = loadState(settings.cachePath);
+    const info = summarizeState(state);
+    const sizeKB = exists ? Math.round((statSync(settings.cachePath).size / 1024) * 10) / 10 : 0;
+    console.log(JSON.stringify({ cachePath: settings.cachePath, exists, sizeKB, ...info }, null, 2));
+    return;
+  }
+  const dryRun = Boolean(values['dry-run']);
+  if (!dryRun) {
+    checkApiHosts(settings, { ci: process.env.GITHUB_ACTIONS === 'true', allowlist: hostAllowlist(process.env.ALLOWED_API_HOSTS) });
+  }
+  if (values['max-clusters'] !== undefined) {
+    const parsed = Number.parseInt(values['max-clusters'], 10);
+    if (!Number.isFinite(parsed) || parsed < 1 || String(parsed) !== values['max-clusters'].trim()) {
+      console.error('--max-clusters must be a positive integer');
+      process.exit(2);
+    }
+    settings.maxClusters = parsed;
+  }
   const state = loadState(settings.cachePath);
 
   let failed = 0;
   if (command === 'sync') {
     const dirty = await fetchStars(state, settings, values.full);
+    if (dryRun) {
+      const needsSummary = settings.llmApiKey ? dirty.filter((k) => !state.repos[k]?.ai_summary).length : 0;
+      const needsEmbed = settings.embeddingApiKey ? dirty.filter((k) => !state.repos[k]?.embedding?.length).length : 0;
+      log(`Dry run: ${dirty.length} dirty repos (${needsSummary} need summary, ${needsEmbed} need embedding). No paid APIs called and no files written.`);
+      return;
+    }
     saveState(state, settings.cachePath);
     failed = await enrich(state, settings, dirty);
+  } else if (dryRun) {
+    const analysis = analyze(state);
+    log(`Dry run export: ${analysis.repos.length} repos, ${analysis.edges.length} edges (reused=${analysis.reused}). No files written.`);
+    return;
   }
   const analysis = analyze(state);
   const llmNames = Boolean(values['llm-names'] || settings.llmClusterNames);

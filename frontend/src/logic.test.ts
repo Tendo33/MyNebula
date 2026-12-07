@@ -3,9 +3,10 @@ import { describe, expect, it } from 'vitest';
 import { buildAdjacency, emptyFilters, facetNodes, filterNodes, hasActiveFilters, timelineFacets } from './filters';
 import { monthsFromTimeRange, readGraphLink, sharedViewParams, timeRangeFromMonths, writeGraphLink } from './graph/route';
 import { buildOverviewLinks, canvasTheme, classifyLink, convexHull, hexAlpha, nodeColor, nodeRadius, upgradeClusterColor, CLUSTER_PALETTE, COLORS, type FocusContext } from './graph/style';
-import { filterRepos, nextSort, pageContaining, readLanguages, readMonth, readPage, readPageSize, readSort, clusterFacetCounts, sortRepos, starMonth } from './pages/dataQuery';
+import { filterRepos, nextSort, pageContaining, readLanguages, readLists, readMonth, readPage, readPageSize, readSort, clusterFacetCounts, sortRepos, starMonth, writeLists } from './pages/dataQuery';
+import { highlightMatch, repoNameMarkup, reposToCsv } from './format';
 import { loadErrorDetail } from './loadError';
-import { buildTagFacets, detailTopicLabels, matchesRepoSearch, normalizeTag, paletteTarget, parseStarsThreshold } from './search';
+import { buildTagFacets, detailTopicLabels, matchesRepoSearch, normalizeTag, paletteTarget, parseStarsThreshold, rankRepoMatch } from './search';
 import type { GraphNode } from './types';
 
 const node = (id: number, patch: Partial<GraphNode> = {}): GraphNode => ({
@@ -51,6 +52,22 @@ describe('search', () => {
     expect(normalizeTag('检索增强生成')).toBe('rag');
     expect(normalizeTag('检索 增强')).toBe('检索-增强');
     expect(matchesRepoSearch(node(1, { ai_tags: ['智能体'] }), 'agent')).toBe(true);
+  });
+
+  it('supports multi-term AND queries and inline stars:>N filters', () => {
+    const repo = node(1, { name: 'rag-engine', language: 'Python', ai_tags: ['rag'], stargazers_count: 1500 });
+    expect(matchesRepoSearch(repo, 'python rag')).toBe(true);
+    expect(matchesRepoSearch(repo, 'python rust')).toBe(false);
+    expect(matchesRepoSearch(repo, 'stars:>1000 python')).toBe(true);
+    expect(matchesRepoSearch(repo, 'stars:>2000 python')).toBe(false);
+  });
+
+  it('ranks exact and prefix name matches above description-only hits', () => {
+    const exact = node(1, { name: 'rag', full_name: 'a/rag' });
+    const prefix = node(2, { name: 'rag-anything', full_name: 'b/rag-anything' });
+    const descOnly = node(3, { name: 'storage', full_name: 'c/storage', description: 'fast storage' });
+    expect(rankRepoMatch(exact, 'rag')).toBeGreaterThan(rankRepoMatch(prefix, 'rag'));
+    expect(rankRepoMatch(prefix, 'rag')).toBeGreaterThan(rankRepoMatch(descOnly, 'rag'));
   });
 });
 
@@ -131,7 +148,7 @@ describe('graph filters', () => {
     const carried = sharedViewParams(
       new URLSearchParams('q=rag&node=7&cluster=0&lists=alpha&from=2024-03&to=2024-03&month=2024-06&sort=stargazers_count&page=2'),
     );
-    expect(carried.toString()).toBe('q=rag&node=7&cluster=0');
+    expect(carried.toString()).toBe('q=rag&node=7&cluster=0&lists=alpha');
     expect(sharedViewParams(new URLSearchParams('tag=agent&languages=Go,Python')).toString()).toBe('q=agent&languages=Go%2CPython');
   });
 
@@ -214,19 +231,27 @@ describe('data page query', () => {
     node(3, { name: 'c', starred_at: null }),
   ];
 
-  it('filters by topic and month', () => {
-    const base = { query: '', clusters: new Set<number>(), languages: new Set<string>(), month: null, topic: null };
+  it('filters by topic, month, language, and star list', () => {
+    const base = { query: '', clusters: new Set<number>(), languages: new Set<string>(), lists: new Set<string>(), month: null, topic: null };
     expect(filterRepos(nodes, { ...base, topic: 'cli' }).map((n) => n.id)).toEqual([1]);
     expect(filterRepos(nodes, { ...base, month: '2024-06' }).map((n) => n.id)).toEqual([2]);
     expect(filterRepos(nodes, { ...base, languages: new Set(['Go']) }).map((n) => n.id)).toEqual([2]);
+    const listed = [node(1, { star_list_ids: ['alpha'] }), node(2, { star_list_ids: ['beta'] })];
+    expect(filterRepos(listed, { ...base, lists: new Set(['beta']) }).map((n) => n.id)).toEqual([2]);
     expect(filterRepos(nodes, { ...base, query: 'vector' })).toEqual([]);
     expect(filterRepos(nodes, { ...base, query: 'vector' }, new Map([[1, 'vector store']])).map((n) => n.id)).toEqual([1]);
     expect([...clusterFacetCounts(nodes, { ...base, languages: new Set(['Go']), clusters: new Set([1]) })]).toEqual([[0, 1]]);
   });
 
-  it('sorts with missing values last in both directions', () => {
+  it('sorts with missing values last in both directions and falls back to description for summary sort', () => {
     expect(sortRepos(nodes, { field: 'starred_at', direction: 'desc' }).map((n) => n.id)).toEqual([2, 1, 3]);
     expect(sortRepos(nodes, { field: 'starred_at', direction: 'asc' }).map((n) => n.id)).toEqual([1, 2, 3]);
+    const summaryNodes = [
+      node(1, { ai_summary: null, description: 'Alpha desc' }),
+      node(2, { ai_summary: 'Beta summary', description: null }),
+      node(3, { ai_summary: null, description: null }),
+    ];
+    expect(sortRepos(summaryNodes, { field: 'summary', direction: 'asc' }).map((n) => n.id)).toEqual([1, 2, 3]);
     expect(nextSort({ field: 'name', direction: 'asc' }, 'name')).toEqual({ field: 'name', direction: 'desc' });
     expect(nextSort({ field: 'name', direction: 'desc' }, 'stargazers_count').direction).toBe('asc');
   });
@@ -243,9 +268,47 @@ describe('data page query', () => {
     expect(readPageSize(new URLSearchParams('size=15'))).toBe(25);
     expect(readLanguages(new URLSearchParams('language=Python'))).toEqual(['Python']);
     expect(readLanguages(new URLSearchParams('languages=Go,Python'))).toEqual(['Go', 'Python']);
+    expect(readLists(new URLSearchParams('list=fav'))).toEqual(['fav']);
+    expect(readLists(new URLSearchParams('lists=b,a'))).toEqual(['b', 'a']);
+    const lp = new URLSearchParams();
+    writeLists(lp, ['b', 'a']);
+    expect(lp.toString()).toBe('lists=a%2Cb');
     expect(starMonth('2024-06-01T00:00:00Z')).toBe('2024-06');
     expect(starMonth(null)).toBeNull();
     expect(readMonth(new URLSearchParams('month=2024-06'))).toBe('2024-06');
     expect(readMonth(new URLSearchParams('month=nope'))).toBeNull();
+  });
+
+  it('exports RFC-4180 CSV with UTF-8 BOM and escapes quotes, commas, and newlines', () => {
+    const csv = reposToCsv(
+      [
+        node(1, {
+          full_name: 'a/b',
+          html_url: 'https://github.com/a/b',
+          language: 'TypeScript',
+          cluster_id: 0,
+          ai_summary: 'Fast, "clean"\nmultiline',
+          topics: ['rag', 'cli'],
+        }),
+      ],
+      [{ id: 0, name: 'Core', keywords: [], color: '#E04F5F', repo_count: 1 }],
+    );
+    expect(csv.startsWith('\uFEFFfull_name,url,stars')).toBe(true);
+    expect(csv).toContain('"Fast, ""clean""\nmultiline"');
+    expect(csv).toContain('rag; cli');
+  });
+
+  it('escapes HTML safely in highlightMatch and repoNameMarkup', () => {
+    expect(highlightMatch('<script>rag</script>', 'rag').value).toBe('&lt;script&gt;<mark class="hl">rag</mark>&lt;/script&gt;');
+    expect(repoNameMarkup('<owner>', 'repo').value).toBe('<span class="repo-owner">&lt;owner&gt;/</span><span class="repo-name">repo</span>');
+  });
+
+  it('neutralizes spreadsheet formula prefixes in exported CSV text cells', () => {
+    const csv = reposToCsv(
+      [node(1, { description: '=HYPERLINK("http://evil")', ai_summary: '+1+2', full_name: 'o/r' })],
+      [],
+    );
+    expect(csv).toContain("\"'=HYPERLINK(\"\"http://evil\"\")\"");
+    expect(csv).toContain("'+1+2");
   });
 });

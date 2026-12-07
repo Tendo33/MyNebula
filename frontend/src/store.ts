@@ -7,6 +7,7 @@ import { buildRepoSearchText } from './search';
 export interface Settings {
   showTrajectories: boolean;
   hqRendering: boolean;
+  showClusterLabels: boolean;
 }
 
 export type Topic = 'data' | 'filters' | 'selection' | 'settings';
@@ -15,6 +16,7 @@ const SETTINGS_KEY = 'nebula_graph_settings';
 const DEFAULT_SETTINGS: Settings = {
   showTrajectories: true,
   hqRendering: true,
+  showClusterLabels: true,
 };
 
 const loadSettings = (): Settings => {

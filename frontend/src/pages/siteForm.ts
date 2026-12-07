@@ -1,6 +1,7 @@
 import { html, type Raw } from '../html';
 import { t } from '../i18n';
-import { siteFile, siteOverrides } from '../site';
+import { icon } from '../icons';
+import { siteAsset, siteFile, siteOverrides } from '../site';
 import {
   draftAfterPublish,
   draftFromSite,
@@ -17,6 +18,7 @@ import type { SiteConfig } from '../types';
 
 let draftOverride: SiteDraft | null = null;
 let chosenFile: File | null = null;
+let chosenFileUrl: string | null = null;
 let status: { kind: 'idle' | 'saving' | 'saved' | 'error'; issue?: SiteIssue; http?: number } = { kind: 'idle' };
 
 const LOCK_VAR = {
@@ -30,7 +32,7 @@ const LOCK_VAR = {
   url: 'SITE_URL',
 } as const satisfies Partial<Record<keyof SiteConfig, string>>;
 
-const fieldId: Record<SiteField, string> = {
+const FIELD_ID: Record<SiteField, string> = {
   repository: 'site-repository',
   name: 'site-name',
   icon: 'site-icon',
@@ -40,43 +42,30 @@ const fieldId: Record<SiteField, string> = {
   iconFile: 'site-icon-file',
 };
 
-const locked = (key: keyof typeof LOCK_VAR): boolean => siteOverrides.includes(key);
+const locked = (k: keyof typeof LOCK_VAR) => siteOverrides.includes(k);
+const gate = (k: keyof typeof LOCK_VAR, open: boolean) => (locked(k) ? html`disabled data-site-fixed` : open ? html`data-site-gate` : html`disabled data-site-gate`);
+const hintFor = (k: keyof typeof LOCK_VAR, hint: string) => (locked(k) ? `${hint} ${t('settings.site_locked', { variable: LOCK_VAR[k] })}` : hint);
+const statusMessage = () =>
+  status.kind === 'saving'
+    ? t('settings.site_saving')
+    : status.kind === 'saved'
+      ? t(siteOverrides.length ? 'settings.site_saved_overrides' : 'settings.site_saved')
+      : status.kind === 'error' && status.issue
+        ? status.issue === 'github'
+          ? t('settings.site_err_github', { status: status.http ?? 0 })
+          : t(`settings.site_err_${status.issue}`)
+        : '';
 
-/** A `SITE_*` variable keeps the control closed. Otherwise it stays closed until a write key is entered. */
-const gate = (key: keyof typeof LOCK_VAR, open: boolean) =>
-  locked(key) ? html`disabled data-site-fixed` : open ? html`data-site-gate` : html`disabled data-site-gate`;
-
-const hintFor = (key: keyof typeof LOCK_VAR, hint: string): string =>
-  locked(key) ? `${hint} ${t('settings.site_locked', { variable: LOCK_VAR[key] })}` : hint;
-
-const issueText = (issue: SiteIssue, http?: number): string => {
-  if (issue === 'github') return t('settings.site_err_github', { status: http ?? 0 });
-  return t(`settings.site_err_${issue}`);
-};
-
-const statusMessage = (): string => {
-  if (status.kind === 'saving') return t('settings.site_saving');
-  if (status.kind === 'saved') return siteOverrides.length ? t('settings.site_saved_overrides') : t('settings.site_saved');
-  if (status.kind === 'error' && status.issue) return issueText(status.issue, status.http);
-  return '';
-};
-
-const radio = (draft: SiteDraft, value: SiteDraft['defaultLanguage'], label: string) => html`<label class="site-choice">
-  <input type="radio" name="defaultLanguage" value="${value}" ${draft.defaultLanguage === value ? html`checked` : ''} />
-  <span>${label}</span>
-</label>`;
-
-const field = (id: string, label: string, hint: string, control: Raw) => html`<div class="site-field">
-  <label for="${id}">${label}</label>
-  ${control}
-  <span class="muted small" id="${id}-hint">${hint}</span>
-</div>`;
+const field = (id: string, label: string, hint: string, control: Raw) =>
+  html`<div class="site-field"><label for="${id}">${label}</label>${control}<span class="muted small" id="${id}-hint">${hint}</span></div>`;
 
 export const renderSiteSection = (): Raw => {
   const draft = draftOverride ?? draftFromSite(siteFile);
   const token = loadWriteToken();
   const open = token.trim().length > 0;
-  const message = statusMessage();
+  const radio = (val: SiteDraft['defaultLanguage'], label: string) =>
+    html`<label class="site-choice"><input type="radio" name="defaultLanguage" value="${val}" ${draft.defaultLanguage === val ? html`checked` : ''} /><span>${label}</span></label>`;
+
   return html`<section class="settings-section">
     <h2 id="site-heading">${t('settings.site')}</h2>
     <div>
@@ -91,104 +80,63 @@ export const renderSiteSection = (): Raw => {
           <span class="muted small" id="site-token-hint">${t('settings.site_token_hint')}</span>
         </div>
         <details class="site-fields-disclosure" ${open ? html`open` : ''}>
-          <summary class="site-fields-summary" data-site-summary>${t(open ? 'settings.site_fields_open' : 'settings.site_fields_locked')}</summary>
+          <summary class="site-fields-summary"><span class="chev">${icon('chevronDown')}</span><span data-site-summary>${t(open ? 'settings.site_fields_open' : 'settings.site_fields_locked')}</span></summary>
           <div class="site-fields-body">
-        ${field(
-          'site-repository',
-          t('settings.site_repository'),
-          hintFor('repository', t('settings.site_repository_hint')),
-          html`<input id="site-repository" name="repository" value="${draft.repository}" required autocapitalize="none" autocorrect="off" spellcheck="false" autocomplete="off" aria-describedby="site-repository-hint" ${gate('repository', open)} />`,
-        )}
-        ${field(
-          'site-name',
-          t('settings.site_name'),
-          hintFor('name', t('settings.site_name_hint')),
-          html`<input id="site-name" name="name" value="${draft.name}" required maxlength="80" autocomplete="off" aria-describedby="site-name-hint" ${gate('name', open)} />`,
-        )}
-        ${field(
-          'site-tagline',
-          t('settings.site_tagline'),
-          hintFor('tagline', t('settings.site_tagline_hint')),
-          html`<input id="site-tagline" name="tagline" value="${draft.tagline}" maxlength="160" aria-describedby="site-tagline-hint" ${gate('tagline', open)} />`,
-        )}
-        ${field(
-          'site-description',
-          t('settings.site_description'),
-          hintFor('description', t('settings.site_description_hint')),
-          html`<textarea id="site-description" name="description" rows="3" maxlength="500" aria-describedby="site-description-hint" ${gate('description', open)}>${draft.description}</textarea>`,
-        )}
-        ${field(
-          'site-icon',
-          t('settings.site_icon'),
-          hintFor('icon', t('settings.site_icon_hint')),
-          html`<input id="site-icon" name="icon" value="${draft.icon}" autocapitalize="none" autocorrect="off" spellcheck="false" autocomplete="off" aria-describedby="site-icon-hint" ${gate('icon', open)} />`,
-        )}
-        ${field(
-          'site-icon-file',
-          t('settings.site_icon_file'),
-          hintFor('icon', t('settings.site_icon_file_hint')),
-          html`<input id="site-icon-file" name="iconFile" type="file" accept="image/png,image/jpeg,image/webp,.ico" aria-describedby="site-icon-file-hint" ${gate('icon', open)} />`,
-        )}
-        ${field(
-          'site-color',
-          t('settings.site_color'),
-          hintFor('themeColor', t('settings.site_color_hint')),
-          html`<input id="site-color" name="themeColor" value="${draft.themeColor}" autocapitalize="none" spellcheck="false" autocomplete="off" aria-describedby="site-color-hint" ${gate('themeColor', open)} />`,
-        )}
-        <fieldset class="site-field" ${gate('defaultLanguage', open)}>
-          <legend>${t('settings.site_language')}</legend>
-          <div class="site-choices">
-            ${radio(draft, 'auto', t('settings.site_language_auto'))}
-            ${radio(draft, 'en', 'English')}
-            ${radio(draft, 'zh', '中文')}
-          </div>
-          ${locked('defaultLanguage') ? html`<span class="muted small">${t('settings.site_locked', { variable: LOCK_VAR.defaultLanguage })}</span>` : ''}
-        </fieldset>
-        ${field(
-          'site-url',
-          t('settings.site_url'),
-          hintFor('url', t('settings.site_url_hint')),
-          html`<input id="site-url" name="url" type="url" value="${draft.url}" inputmode="url" autocapitalize="none" autocorrect="off" spellcheck="false" autocomplete="url" aria-describedby="site-url-hint" ${gate('url', open)} />`,
-        )}
+            <div class="site-preview" aria-label="${t('settings.site_preview')}">
+              <span class="dim small">${t('settings.site_preview')}</span>
+              <div class="site-preview-bar">
+                <img class="wordmark-mark" data-preview-icon src="${chosenFileUrl ?? siteAsset(draft.icon || 'logo.png')}" alt="" width="20" height="20" />
+                <span class="strong truncate" data-preview-name>${draft.name || 'MyNebula'}</span>
+                <span class="dim small truncate" data-preview-tagline>${draft.tagline}</span>
+              </div>
+            </div>
+            ${field('site-repository', t('settings.site_repository'), hintFor('repository', t('settings.site_repository_hint')), html`<input id="site-repository" name="repository" value="${draft.repository}" required autocapitalize="none" autocorrect="off" spellcheck="false" autocomplete="off" aria-describedby="site-repository-hint" ${gate('repository', open)} />`)}
+            ${field('site-name', t('settings.site_name'), hintFor('name', t('settings.site_name_hint')), html`<input id="site-name" name="name" value="${draft.name}" required maxlength="80" autocomplete="off" aria-describedby="site-name-hint" ${gate('name', open)} />`)}
+            ${field('site-tagline', t('settings.site_tagline'), hintFor('tagline', t('settings.site_tagline_hint')), html`<input id="site-tagline" name="tagline" value="${draft.tagline}" maxlength="160" aria-describedby="site-tagline-hint" ${gate('tagline', open)} />`)}
+            ${field('site-description', t('settings.site_description'), hintFor('description', t('settings.site_description_hint')), html`<textarea id="site-description" name="description" rows="3" maxlength="500" aria-describedby="site-description-hint" ${gate('description', open)}>${draft.description}</textarea>`)}
+            ${field('site-icon', t('settings.site_icon'), hintFor('icon', t('settings.site_icon_hint')), html`<input id="site-icon" name="icon" value="${draft.icon}" autocapitalize="none" autocorrect="off" spellcheck="false" autocomplete="off" aria-describedby="site-icon-hint" ${gate('icon', open)} />`)}
+            ${field('site-icon-file', t('settings.site_icon_file'), hintFor('icon', t('settings.site_icon_file_hint')), html`<input id="site-icon-file" name="iconFile" type="file" accept="image/png,image/jpeg,image/webp,.ico" aria-describedby="site-icon-file-hint" ${gate('icon', open)} />`)}
+            ${field('site-color', t('settings.site_color'), hintFor('themeColor', t('settings.site_color_hint')), html`<div class="site-color-row"><span class="site-color-swatch" data-color-swatch style="background:${/^#[0-9a-fA-F]{6}$/.test(draft.themeColor) ? draft.themeColor : 'transparent'}"></span><input id="site-color" name="themeColor" value="${draft.themeColor}" autocapitalize="none" spellcheck="false" autocomplete="off" aria-describedby="site-color-hint" ${gate('themeColor', open)} /></div>`)}
+            <fieldset class="site-field" ${gate('defaultLanguage', open)}>
+              <legend>${t('settings.site_language')}</legend>
+              <div class="site-choices">${radio('auto', t('settings.site_language_auto'))}${radio('en', 'English')}${radio('zh', '中文')}</div>
+              ${locked('defaultLanguage') ? html`<span class="muted small">${t('settings.site_locked', { variable: LOCK_VAR.defaultLanguage })}</span>` : ''}
+            </fieldset>
+            ${field('site-url', t('settings.site_url'), hintFor('url', t('settings.site_url_hint')), html`<input id="site-url" name="url" type="url" value="${draft.url}" inputmode="url" autocapitalize="none" autocorrect="off" spellcheck="false" autocomplete="url" aria-describedby="site-url-hint" ${gate('url', open)} />`)}
           </div>
         </details>
-        <p class="site-status" id="site-status" data-kind="${status.kind}" role="status" aria-live="polite">${message}</p>
-        <button class="btn btn-primary" type="submit" data-site-gate ${open && status.kind !== 'saving' ? '' : html`disabled`}>${status.kind === 'saving' ? t('settings.site_saving') : t('settings.site_save')}</button>
+        <p class="site-status" id="site-status" data-kind="${status.kind}" role="status" aria-live="polite">${statusMessage()}</p>
+        <button class="btn btn-primary site-submit" type="submit" data-site-gate ${open && status.kind !== 'saving' ? '' : html`disabled`}>${status.kind === 'saving' ? t('settings.site_saving') : t('settings.site_save')}</button>
       </form>
     </div>
   </section>`;
 };
 
 const readDraft = (form: HTMLFormElement): SiteDraft => {
-  const value = (name: string) => (form.elements.namedItem(name) as HTMLInputElement | null)?.value ?? '';
-  const language = value('defaultLanguage');
-  return {
-    repository: value('repository'),
-    name: value('name'),
-    tagline: value('tagline'),
-    description: value('description'),
-    icon: value('icon'),
-    themeColor: value('themeColor'),
-    defaultLanguage: language === 'en' || language === 'zh' ? language : 'auto',
-    url: value('url'),
-  };
+  const val = (name: string) => (form.elements.namedItem(name) as HTMLInputElement | null)?.value ?? '';
+  const lang = val('defaultLanguage');
+  return { repository: val('repository'), name: val('name'), tagline: val('tagline'), description: val('description'), icon: val('icon'), themeColor: val('themeColor'), defaultLanguage: lang === 'en' || lang === 'zh' ? lang : 'auto', url: val('url') };
 };
 
-const markInvalid = (root: ParentNode, field: SiteField | undefined): void => {
-  const form = root instanceof Element && root.matches('#site-form') ? root : root.querySelector('#site-form');
-  form?.querySelectorAll<HTMLElement>('[aria-invalid]').forEach((input) => input.removeAttribute('aria-invalid'));
-  if (!field || !form) return;
+const shake = (el: HTMLElement | null) => {
+  if (!el) return;
+  el.classList.remove('is-shaking');
+  void el.offsetWidth;
+  el.classList.add('is-shaking');
+  el.addEventListener('animationend', () => el.classList.remove('is-shaking'), { once: true });
+};
+
+const markInvalid = (form: HTMLFormElement, fieldName: SiteField | undefined): void => {
+  form.querySelectorAll<HTMLElement>('[aria-invalid]').forEach((el) => el.removeAttribute('aria-invalid'));
+  if (!fieldName) return;
   const disclosure = form.querySelector<HTMLDetailsElement>('.site-fields-disclosure');
-  if (disclosure && field !== 'token') disclosure.open = true;
-  const input = form.querySelector<HTMLElement>(`#${fieldId[field]}`);
+  if (disclosure && fieldName !== 'token') disclosure.open = true;
+  const input = form.querySelector<HTMLElement>(`#${FIELD_ID[fieldName]}`);
   input?.setAttribute('aria-invalid', 'true');
-  if (input instanceof HTMLElement && !input.hasAttribute('disabled')) input.focus();
+  shake(input);
+  if (input && !input.hasAttribute('disabled')) input.focus();
 };
 
-const liveForm = (): HTMLFormElement | null => document.querySelector('#site-form');
-
-/** Write the publish result onto the form that is on the page now, not nodes captured before the request. */
-/** Identity fields and Save stay closed until the write key has something in it. */
 export const applySiteGate = (form: HTMLFormElement): void => {
   const open = (form.querySelector<HTMLInputElement>('#site-token')?.value ?? '').trim().length > 0;
   const disclosure = form.querySelector<HTMLDetailsElement>('.site-fields-disclosure');
@@ -196,13 +144,12 @@ export const applySiteGate = (form: HTMLFormElement): void => {
   if (summary) summary.textContent = t(open ? 'settings.site_fields_open' : 'settings.site_fields_locked');
   if (disclosure && open) disclosure.open = true;
   form.querySelectorAll<HTMLElement>('[data-site-gate]').forEach((node) => {
-    const saving = node instanceof HTMLButtonElement && status.kind === 'saving';
-    node.toggleAttribute('disabled', saving || !open);
+    node.toggleAttribute('disabled', (node instanceof HTMLButtonElement && status.kind === 'saving') || !open);
   });
 };
 
 const syncSiteForm = (invalid?: SiteField): void => {
-  const form = liveForm();
+  const form = document.querySelector<HTMLFormElement>('#site-form');
   if (!form) return;
   const submit = form.querySelector<HTMLButtonElement>('[type="submit"]');
   if (submit) submit.textContent = status.kind === 'saving' ? t('settings.site_saving') : t('settings.site_save');
@@ -211,11 +158,11 @@ const syncSiteForm = (invalid?: SiteField): void => {
   if (statusNode) {
     statusNode.dataset.kind = status.kind;
     statusNode.textContent = statusMessage();
+    if (status.kind === 'error') shake(statusNode);
   }
   markInvalid(form, status.kind === 'error' ? invalid : undefined);
 };
 
-/** Put the chosen icon back after Settings replaces its DOM. */
 export const restoreSiteFile = (root: ParentNode): void => {
   if (!chosenFile) return;
   const input = root.querySelector<HTMLInputElement>('#site-icon-file');
@@ -227,36 +174,31 @@ export const restoreSiteFile = (root: ParentNode): void => {
 
 export const rememberSiteFile = (file: File | null): void => {
   chosenFile = file;
+  if (chosenFileUrl) URL.revokeObjectURL(chosenFileUrl);
+  chosenFileUrl = file ? URL.createObjectURL(file) : null;
 };
 
-/** Publish the open site form. The result is applied to whichever `#site-form` is mounted when the request ends. */
 export const submitSiteForm = async (form: HTMLFormElement): Promise<void> => {
   const submitted = readDraft(form);
   draftOverride = submitted;
   const token = form.querySelector<HTMLInputElement>('#site-token')?.value ?? '';
   saveWriteToken(token);
-  const fileInput = form.elements.namedItem('iconFile') as HTMLInputElement | null;
-  const file = fileInput?.files?.[0] ?? chosenFile;
+  const file = (form.elements.namedItem('iconFile') as HTMLInputElement | null)?.files?.[0] ?? chosenFile;
   chosenFile = file;
   const invalid = validateSiteDraft(submitted, file, token);
   if (invalid) {
     status = { kind: 'error', issue: invalid.issue };
-    syncSiteForm(invalid.field);
-    return;
+    return syncSiteForm(invalid.field);
   }
   status = { kind: 'saving' };
   syncSiteForm();
-  const result: PublishResult = await publishSiteIdentity(submitted, token, file).catch(
-    (): PublishResult => ({ ok: false, issue: 'github', status: 0 }),
-  );
+  const result: PublishResult = await publishSiteIdentity(submitted, token, file).catch((): PublishResult => ({ ok: false, issue: 'github', status: 0 }));
   if (!result.ok) {
     status = { kind: 'error', issue: result.issue, http: result.status };
-    syncSiteForm(result.field);
-    return;
+    return syncSiteForm(result.field);
   }
-  const currentForm = liveForm();
-  const current = currentForm ? readDraft(currentForm) : (draftOverride ?? submitted);
-  const next = draftAfterPublish(submitted, current, result.icon);
+  const currentForm = document.querySelector<HTMLFormElement>('#site-form');
+  const next = draftAfterPublish(submitted, currentForm ? readDraft(currentForm) : (draftOverride ?? submitted), result.icon);
   draftOverride = next;
   if (chosenFile === file) chosenFile = null;
   if (currentForm) {
@@ -269,6 +211,18 @@ export const submitSiteForm = async (form: HTMLFormElement): Promise<void> => {
   }
   status = { kind: 'saved' };
   syncSiteForm();
+};
+
+export const syncSitePreview = (form: HTMLFormElement): void => {
+  const color = (form.querySelector<HTMLInputElement>('#site-color')?.value ?? '').trim();
+  const swatch = form.querySelector<HTMLElement>('[data-color-swatch]');
+  if (swatch) swatch.style.background = /^#[0-9a-fA-F]{6}$/.test(color) ? color : 'transparent';
+  const nameEl = form.querySelector<HTMLElement>('[data-preview-name]');
+  const tagEl = form.querySelector<HTMLElement>('[data-preview-tagline]');
+  const iconEl = form.querySelector<HTMLImageElement>('[data-preview-icon]');
+  if (nameEl) nameEl.textContent = (form.querySelector<HTMLInputElement>('#site-name')?.value ?? '').trim() || 'MyNebula';
+  if (tagEl) tagEl.textContent = (form.querySelector<HTMLInputElement>('#site-tagline')?.value ?? '').trim();
+  if (iconEl) iconEl.src = chosenFileUrl ?? siteAsset((form.querySelector<HTMLInputElement>('#site-icon')?.value ?? '').trim() || 'logo.png');
 };
 
 export const rememberSiteDraft = (form: HTMLFormElement, token: string): void => {

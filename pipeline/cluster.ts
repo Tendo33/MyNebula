@@ -1,9 +1,8 @@
 /**
  * Clusters as communities of the similarity graph.
  *
- * The edges the site draws decide the groups, so colour and visible structure
- * always agree. Louvain picks the number of groups; resolution only drops when
- * there are more sizable groups than `maxClusters`.
+ * Flat CSR + zero-allocation stamp-array weighted Louvain. Built once across
+ * resolutions so detecting communities over thousands of repos finishes in a few ms.
  */
 
 import type { Edge } from './graph.ts';
@@ -14,7 +13,15 @@ const MATCH_JACCARD = 0.5;
 /** Bump when resolution, minimum size, or the id-match threshold changes. */
 export const GROUP_ALGO = 1;
 
-/** Small seeded PRNG so node visiting order (and thus the result) is reproducible. */
+interface CsrGraph {
+  n: number;
+  head: Int32Array;
+  to: Int32Array;
+  w: Float64Array;
+  strength: Float64Array;
+  total: number;
+}
+
 const mulberry32 = (seed: number) => () => {
   seed = (seed + 0x6d2b79f5) | 0;
   let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
@@ -22,50 +29,98 @@ const mulberry32 = (seed: number) => () => {
   return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
 };
 
-/** Weighted Louvain: local moves, then aggregate communities into nodes, repeat. */
-export const louvain = (ids: number[], edges: Edge[], resolution = 1, seed = 42): number[][] => {
-  const index = new Map(ids.map((id, i) => [id, i]));
-  let nbrs: Map<number, number>[] = ids.map(() => new Map());
-  let strength = new Float64Array(ids.length);
+const buildCsr = (n: number, edges: Edge[], index: Map<number, number>): CsrGraph => {
+  const deg = new Int32Array(n);
+  const strength = new Float64Array(n);
+  let valid = 0;
   let total = 0;
   for (const [s, t, w] of edges) {
     const a = index.get(s);
     const b = index.get(t);
     if (a === undefined || b === undefined || a === b) continue;
-    nbrs[a].set(b, (nbrs[a].get(b) ?? 0) + w);
-    nbrs[b].set(a, (nbrs[b].get(a) ?? 0) + w);
+    deg[a] += 1;
+    deg[b] += 1;
     strength[a] += w;
     strength[b] += w;
     total += w;
+    valid += 1;
   }
+  const head = new Int32Array(n + 1);
+  for (let i = 0; i < n; i += 1) head[i + 1] = head[i] + deg[i];
+  const to = new Int32Array(valid * 2);
+  const wArr = new Float64Array(valid * 2);
+  const cur = head.slice(0, n);
+  for (const [s, t, w] of edges) {
+    const a = index.get(s);
+    const b = index.get(t);
+    if (a === undefined || b === undefined || a === b) continue;
+    const pa = cur[a]++;
+    to[pa] = b;
+    wArr[pa] = w;
+    const pb = cur[b]++;
+    to[pb] = a;
+    wArr[pb] = w;
+  }
+  return { n, head, to, w: wArr, strength, total };
+};
+
+const louvainCsr = (ids: number[], initial: CsrGraph, resolution: number, seed: number): number[][] => {
   let members: number[][] = ids.map((_, i) => [i]);
-  if (total === 0) return members.map((m) => m.map((i) => ids[i]));
+  if (initial.total === 0) return members.map((m) => m.map((i) => ids[i]));
   const random = mulberry32(seed);
-  const twoM = 2 * total;
+  const twoM = 2 * initial.total;
+  let graph = initial;
+
+  const accW = new Float64Array(initial.n);
+  const stamp = new Int32Array(initial.n);
+  const touched = new Int32Array(initial.n);
+  let curStamp = 0;
 
   for (;;) {
-    const n = nbrs.length;
-    const comm = Array.from({ length: n }, (_, i) => i);
+    const { n, head, to, w, strength } = graph;
+    const comm = new Int32Array(n);
+    const order = new Int32Array(n);
+    for (let i = 0; i < n; i += 1) comm[i] = order[i] = i;
     const tot = Float64Array.from(strength);
-    const order = comm.map((i) => [random(), i]).sort((a, b) => a[0] - b[0]).map(([, i]) => i);
+    for (let i = n - 1; i > 0; i -= 1) {
+      const j = Math.floor(random() * (i + 1));
+      const tmp = order[i];
+      order[i] = order[j];
+      order[j] = tmp;
+    }
+
     let improved = false;
     for (let moved = true; moved; ) {
       moved = false;
-      for (const i of order) {
+      for (let oi = 0; oi < n; oi += 1) {
+        const i = order[oi];
         const own = comm[i];
-        const links = new Map<number, number>();
-        for (const [j, w] of nbrs[i]) links.set(comm[j], (links.get(comm[j]) ?? 0) + w);
-        tot[own] -= strength[i];
+        const ki = strength[i];
+        curStamp += 1;
+        let touchedCount = 0;
+        for (let e = head[i], end = head[i + 1]; e < end; e += 1) {
+          const c = comm[to[e]];
+          if (stamp[c] !== curStamp) {
+            stamp[c] = curStamp;
+            accW[c] = w[e];
+            touched[touchedCount++] = c;
+          } else {
+            accW[c] += w[e];
+          }
+        }
+        tot[own] -= ki;
+        const ownW = stamp[own] === curStamp ? accW[own] : 0;
         let best = own;
-        let bestGain = (links.get(own) ?? 0) - (resolution * tot[own] * strength[i]) / twoM;
-        for (const [c, w] of links) {
-          const gain = w - (resolution * tot[c] * strength[i]) / twoM;
+        let bestGain = ownW - (resolution * tot[own] * ki) / twoM;
+        for (let t = 0; t < touchedCount; t += 1) {
+          const c = touched[t];
+          const gain = accW[c] - (resolution * tot[c] * ki) / twoM;
           if (gain > bestGain + 1e-12) {
             best = c;
             bestGain = gain;
           }
         }
-        tot[best] += strength[i];
+        tot[best] += ki;
         if (best !== own) {
           comm[i] = best;
           moved = improved = true;
@@ -74,62 +129,111 @@ export const louvain = (ids: number[], edges: Edge[], resolution = 1, seed = 42)
     }
     if (!improved) break;
 
-    // Aggregate: each community becomes one node of the next level.
-    const renumber = new Map<number, number>();
-    comm.forEach((c) => renumber.has(c) || renumber.set(c, renumber.size));
-    const size = renumber.size;
-    const nextNbrs: Map<number, number>[] = Array.from({ length: size }, () => new Map());
+    // Renumber communities compactly into 0..size-1.
+    const remap = new Int32Array(n).fill(-1);
+    let size = 0;
+    for (let i = 0; i < n; i += 1) {
+      const c = comm[i];
+      if (remap[c] < 0) remap[c] = size++;
+      comm[i] = remap[c];
+    }
+
     const nextStrength = new Float64Array(size);
     const nextMembers: number[][] = Array.from({ length: size }, () => []);
+    const byComm: number[][] = Array.from({ length: size }, () => []);
     for (let i = 0; i < n; i += 1) {
-      const ci = renumber.get(comm[i])!;
+      const ci = comm[i];
       nextStrength[ci] += strength[i];
-      nextMembers[ci].push(...members[i]);
-      for (const [j, w] of nbrs[i]) {
-        const cj = renumber.get(comm[j])!;
-        if (ci !== cj) nextNbrs[ci].set(cj, (nextNbrs[ci].get(cj) ?? 0) + w);
-      }
+      for (const m of members[i]) nextMembers[ci].push(m);
+      byComm[ci].push(i);
     }
-    nbrs = nextNbrs;
-    strength = nextStrength;
+
+    // Aggregate inter-community edges directly into next CSR.
+    const nextHead = new Int32Array(size + 1);
+    const edgeTo: number[] = [];
+    const edgeW: number[] = [];
+    for (let ci = 0; ci < size; ci += 1) {
+      curStamp += 1;
+      let count = 0;
+      for (const node of byComm[ci]) {
+        for (let e = head[node], end = head[node + 1]; e < end; e += 1) {
+          const cj = comm[to[e]];
+          if (cj === ci) continue;
+          if (stamp[cj] !== curStamp) {
+            stamp[cj] = curStamp;
+            accW[cj] = w[e];
+            touched[count++] = cj;
+          } else {
+            accW[cj] += w[e];
+          }
+        }
+      }
+      for (let t = 0; t < count; t += 1) {
+        const cj = touched[t];
+        edgeTo.push(cj);
+        edgeW.push(accW[cj]);
+      }
+      nextHead[ci + 1] = edgeTo.length;
+    }
+    graph = { n: size, head: nextHead, to: Int32Array.from(edgeTo), w: Float64Array.from(edgeW), strength: nextStrength, total: initial.total };
     members = nextMembers;
   }
   return members.map((m) => m.map((i) => ids[i]));
 };
 
+/** Weighted Louvain: local moves, then aggregate communities into nodes, repeat. */
+export const louvain = (ids: number[], edges: Edge[], resolution = 1, seed = 42): number[][] => {
+  const index = new Map(ids.map((id, i) => [id, i]));
+  return louvainCsr(ids, buildCsr(ids.length, edges, index), resolution, seed);
+};
+
 /** Louvain groups, largest first; stragglers from tiny communities join their strongest neighbour group. */
 export const detectCommunities = (ids: number[], edges: Edge[], maxClusters: number): Set<number>[] => {
   if (!edges.length) return [];
+  const index = new Map(ids.map((id, i) => [id, i]));
+  const csr = buildCsr(ids.length, edges, index);
   let groups: Set<number>[] = [];
   for (const resolution of RESOLUTIONS) {
-    groups = louvain(ids, edges, resolution)
+    groups = louvainCsr(ids, csr, resolution, 42)
       .filter((c) => c.length >= MIN_GROUP_SIZE)
       .map((c) => new Set(c));
     if (groups.length <= maxClusters) break;
   }
   groups.sort((a, b) => b.size - a.size || Math.min(...a) - Math.min(...b));
 
-  const label = new Map<number, number>();
-  groups.forEach((g, i) => g.forEach((id) => label.set(id, i)));
-  const adjacency = new Map<number, [number, number][]>();
-  for (const [s, t, w] of edges) {
-    adjacency.set(s, [...(adjacency.get(s) ?? []), [t, w]]);
-    adjacency.set(t, [...(adjacency.get(t) ?? []), [s, w]]);
+  const label = new Int32Array(ids.length).fill(-1);
+  groups.forEach((g, gi) => g.forEach((id) => (label[index.get(id)!] = gi)));
+  let pending: number[] = [];
+  for (let i = 0; i < ids.length; i += 1) {
+    if (label[i] < 0 && csr.head[i + 1] > csr.head[i]) pending.push(i);
   }
-  let pending = ids.filter((id) => !label.has(id) && adjacency.has(id));
+  const pullW = new Float64Array(groups.length);
+  const pullStamp = new Int32Array(groups.length);
+  let curStamp = 0;
   while (pending.length) {
-    const still = pending.filter((id) => {
-      const pull = new Map<number, number>();
-      for (const [other, w] of adjacency.get(id)!) {
-        const g = label.get(other);
-        if (g !== undefined) pull.set(g, (pull.get(g) ?? 0) + w);
+    const still: number[] = [];
+    for (const i of pending) {
+      curStamp += 1;
+      let bestG = -1;
+      let bestW = -1;
+      for (let e = csr.head[i], end = csr.head[i + 1]; e < end; e += 1) {
+        const g = label[csr.to[e]];
+        if (g < 0) continue;
+        const nextW = pullStamp[g] === curStamp ? pullW[g] + csr.w[e] : csr.w[e];
+        pullStamp[g] = curStamp;
+        pullW[g] = nextW;
+        if (nextW > bestW || (nextW === bestW && (bestG < 0 || g < bestG))) {
+          bestW = nextW;
+          bestG = g;
+        }
       }
-      if (!pull.size) return true;
-      const best = [...pull.entries()].sort((a, b) => b[1] - a[1])[0][0];
-      label.set(id, best);
-      groups[best].add(id);
-      return false;
-    });
+      if (bestG < 0) {
+        still.push(i);
+      } else {
+        label[i] = bestG;
+        groups[bestG].add(ids[i]);
+      }
+    }
     if (still.length === pending.length) break;
     pending = still;
   }
@@ -149,16 +253,23 @@ export const matchPrevious = (
   groups: Set<number>[],
   previous: Record<string, ClusterInfo>,
 ): [number, ClusterInfo | null][] => {
+  const prevKeys = Object.keys(previous);
+  const memberToPrev = new Map<number, string>();
+  for (const key of prevKeys) {
+    for (const id of previous[key].members) memberToPrev.set(id, key);
+  }
   const taken = new Set<string>();
-  let nextId = Math.max(-1, ...Object.keys(previous).map(Number)) + 1;
+  let nextId = Math.max(-1, ...prevKeys.map(Number)) + 1;
   return groups.map((group) => {
+    const overlap = new Map<string, number>();
+    for (const id of group) {
+      const key = memberToPrev.get(id);
+      if (key !== undefined && !taken.has(key)) overlap.set(key, (overlap.get(key) ?? 0) + 1);
+    }
     let bestKey: string | null = null;
     let bestScore = 0;
-    for (const [key, info] of Object.entries(previous)) {
-      if (taken.has(key)) continue;
-      const members = new Set(info.members);
-      const inter = [...group].filter((id) => members.has(id)).length;
-      const score = inter / Math.max(1, group.size + members.size - inter);
+    for (const [key, inter] of overlap) {
+      const score = inter / Math.max(1, group.size + previous[key].members.length - inter);
       if (score > bestScore) [bestKey, bestScore] = [key, score];
     }
     if (bestKey !== null && bestScore >= MATCH_JACCARD) {
