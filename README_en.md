@@ -1,86 +1,42 @@
 <div align="center">
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/hero-dark.svg">
-  <source media="(prefers-color-scheme: light)" srcset="docs/assets/hero-light.svg">
-  <img alt="MyNebula" src="docs/assets/hero-light.svg" width="100%">
-</picture>
+<img src="docs/assets/hero.webp" alt="MyNebula" width="100%" />
 
-<br/>
+<br />
 
-<p><strong>把 GitHub 星标变成一张会动的语义图谱：相关的仓库自然聚在一起，按联系探索，而不是翻列表。</strong></p>
+<h3>把 GitHub 星标变成一张会动的语义图谱——按联系探索，而不是翻列表。</h3>
 
 <p>
-  <a href="CHANGELOG.md"><img src="https://img.shields.io/badge/Release-v2.6.0-8B5CF6?style=flat-square&labelColor=18181B" alt="Release v2.6.0" /></a>
-  <img src="https://img.shields.io/badge/Node-24%2B-27272A?style=flat-square&labelColor=18181B&logo=nodedotjs&logoColor=E4E4E7" alt="Node 24+" />
-  <img src="https://img.shields.io/badge/TypeScript-Vite%206-27272A?style=flat-square&labelColor=18181B&logo=typescript&logoColor=E4E4E7" alt="TypeScript & Vite 6" />
-  <img src="https://img.shields.io/badge/Graph-d3--force-27272A?style=flat-square&labelColor=18181B&logo=d3dotjs&logoColor=E4E4E7" alt="d3-force" />
-  <img src="https://img.shields.io/badge/Deploy-GitHub%20Pages-27272A?style=flat-square&labelColor=18181B&logo=github&logoColor=E4E4E7" alt="GitHub Pages" />
-  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-3F3F46?style=flat-square&labelColor=18181B" alt="License: MIT" /></a>
+  <a href="CHANGELOG.md"><img src="https://img.shields.io/badge/Release-v2.6.0-A855F7?style=flat&labelColor=0D1117" alt="Release v2.6.0" /></a>
+  <img src="https://img.shields.io/badge/Node-24%2B-1F2937?style=flat&labelColor=0D1117&logo=nodedotjs&logoColor=E5E7EB" alt="Node 24+" />
+  <img src="https://img.shields.io/badge/Graph-d3--force-1F2937?style=flat&labelColor=0D1117&logo=d3dotjs&logoColor=E5E7EB" alt="d3-force" />
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-1F2937?style=flat&labelColor=0D1117" alt="License: MIT" /></a>
 </p>
 
 <p>
-  <a href="#核心能力">核心能力</a> &nbsp;&middot;&nbsp;
-  <a href="#界面预览">界面预览</a> &nbsp;&middot;&nbsp;
-  <a href="#快速部署">快速部署</a> &nbsp;&middot;&nbsp;
-  <a href="#工作方式">工作方式</a> &nbsp;&middot;&nbsp;
+  <a href="#快速部署">快速部署</a> &nbsp;·&nbsp;
+  <a href="#核心亮点">核心亮点</a> &nbsp;·&nbsp;
+  <a href="#界面预览">界面预览</a> &nbsp;·&nbsp;
+  <a href="#工作方式">工作方式</a> &nbsp;·&nbsp;
   <a href="#参考手册">参考手册</a>
 </p>
 
-<sub><a href="README.md">English</a> &nbsp;·&nbsp; <strong>简体中文</strong></sub>
+<sub><a href="README.md">English</a> &nbsp;/&nbsp; <strong>简体中文</strong></sub>
+
+<br />
+
+<img src="docs/assets/showcase.webp" alt="MyNebula Showcase" width="100%" />
 
 </div>
 
-<br/>
+## 核心亮点
 
-## 核心能力
-
-<table>
-  <tr>
-    <td width="50%" valign="top">
-      <h3>01 · 实时力导向星图</h3>
-      加载时星标仓库按主题聚类展开、落定并缓慢漂浮（切走标签页自动暂停，支持「减少动态效果」）。悬停预览聚类，选中仅点亮直接相连的近邻节点。
-    </td>
-    <td width="50%" valign="top">
-      <h3>02 · 可分享筛选与数据视图</h3>
-      支持按聚类、GitHub 星标列表、时间区间或 <code>stars:&gt;1000</code> 语法筛选；可切换至可排序的完整数据表格并侧栏看详情，所有筛选与选中状态均保存在 URL hash 中。
-    </td>
-  </tr>
-  <tr>
-    <td width="50%" valign="top">
-      <h3>03 · 命令面板与深度跳转</h3>
-      按 <code>⌘K</code> / <code>Ctrl+K</code> 全局检索仓库、聚类、语言与标签。详情面板集中展示摘要、标签、GitHub / DeepWiki / zRead 入口，以及按连线强度排序的相关仓库。
-    </td>
-    <td width="50%" valign="top">
-      <h3>04 · 增量零服务端管线</h3>
-      约 1,200 行 TypeScript 由 Node 24 直接运行，无任何运行时依赖。状态保存在 <code>data/cache.json.gz</code>，每日 GitHub Actions 同步仅处理新增或发生变化的星标。
-    </td>
-  </tr>
-  <tr>
-    <td width="50%" valign="top">
-      <h3>05 · 渐进降级，零额外依赖可用</h3>
-      仅 <code>GITHUB_TOKEN</code> 为必填。留空 <code>LLM_API_KEY</code> 时直接按描述、话题与 README 计算向量；连 <code>EMBEDDING_API_KEY</code> 也留空时仍可按元数据零成本连边聚类。
-    </td>
-    <td width="50%" valign="top">
-      <h3>06 · 可定制站点身份</h3>
-      可通过 <code>site.config.json</code>、<code>SITE_*</code> Actions Variables 或站内 <strong>设置 &rsaquo; 站点</strong> 自定义站点名称、标语、图标、主题色、默认语言与公开 URL。
-    </td>
-  </tr>
-</table>
-
-## 界面预览
-
-### 语义星图视图
-
-225 个星标仓库以图标呈现并按主题自动聚成星团，左侧提供聚类与 GitHub 星标列表筛选。
-
-![图谱视图：225 个星标仓库以图标呈现，按主题聚成团，左侧是聚类与星标列表筛选](docs/screenshots/graph.webp)
-
-### 近邻联动与详情抽屉
-
-选中仓库后，画布仅点亮与其相连的近邻节点，右侧面板展示星数、标签、AI 摘要、外部入口及按相关度排序的关联仓库。
-
-![选中一个仓库：画布上只点亮与它相连的节点，右侧面板显示星数、标签、摘要和相关仓库](docs/screenshots/details.webp)
+- **实时力导向星图** — 加载时星标仓库按主题聚类展开、落定并缓慢漂浮（切走标签页自动暂停，尊重「减少动态效果」设置）。悬停预览聚类，选中仅点亮直接相连的近邻节点。
+- **可分享筛选与数据视图** — 支持按聚类、GitHub 星标列表、时间区间或 `stars:>1000` 语法筛选；可切换至可排序的完整数据表格并侧栏看详情，所有筛选与选中状态均持久化在 URL hash 中。
+- **命令面板与深度跳转** — 按 `⌘K` / `Ctrl+K` 全局检索仓库、聚类、语言与标签。详情面板集中展示摘要、标签、GitHub / DeepWiki / zRead 入口，以及按连线强度排序的相关仓库。
+- **增量零服务端管线** — 约 1,200 行 TypeScript 由 Node 24 直接运行，无任何运行时依赖。状态保存在 `data/cache.json.gz`，每日 GitHub Actions 同步仅处理新增或发生变化的星标。
+- **渐进降级，零额外依赖可用** — 仅 `GITHUB_TOKEN` 为必填。留空 `LLM_API_KEY` 时直接按描述、话题与 README 计算向量；连 `EMBEDDING_API_KEY` 也留空时仍可按 GitHub 元数据零成本连边聚类。
+- **可定制站点身份** — 可通过 `site.config.json`、`SITE_*` Actions Variables 或站内 **设置 › 站点** 自定义站点名称、标语、图标、主题色、默认语言与公开 URL。
 
 ## 快速部署
 
@@ -98,7 +54,7 @@
 1. **Fork** 本仓库，打开你 fork 的 **Actions** 页启用 workflows。
 2. 打开 **Settings › Pages**，将 **Source** 设为 **GitHub Actions**。
 3. 打开 **Settings › Secrets and variables › Actions › Secrets**，添加 `STARS_TOKEN`（你的 GitHub token），并按需添加 `EMBEDDING_API_KEY` 与 `LLM_API_KEY`。
-4. 可选：在 **Variables** 中覆盖模型或聚类相关参数（见[环境变量与服务商](#参考手册)）。
+4. 可选：在 **Variables** 中覆盖模型或聚类相关参数（见[参考手册](#参考手册)）。
 5. 运行 **Actions › Sync and Deploy › Run workflow**（输入框可填写 `--full` 等同步参数）。
 
 运行完成后，站点即可在 `https://<你的用户名>.github.io/MyNebula/` 访问。
@@ -124,10 +80,24 @@ pnpm dev               # http://localhost:5173
 
 作为参考：225 个星标、开启 LLM 摘要的首次同步大约耗时 5 分钟；后续增量运行复用缓存，几秒完成且零付费调用。
 
+## 界面预览
+
+<p align="center">
+  <img src="docs/screenshots/graph.webp" alt="图谱视图：225 个星标仓库以图标呈现，按主题聚成团，左侧是聚类与星标列表筛选" width="100%" />
+  <br />
+  <sub><strong>语义星图视图</strong> — 225 个星标仓库以图标呈现并按主题自动聚成星团，左侧提供聚类与 GitHub 星标列表筛选</sub>
+</p>
+
+<p align="center">
+  <img src="docs/screenshots/details.webp" alt="选中一个仓库：画布上只点亮与它相连的节点，右侧面板显示星数、标签、摘要和相关仓库" width="100%" />
+  <br />
+  <sub><strong>近邻联动与详情抽屉</strong> — 选中仓库后画布仅点亮直接相连的近邻节点，右侧展示星数、标签、AI 摘要、外部入口及按相关度排序的关联仓库</sub>
+</p>
+
 ## 工作方式
 
 ```mermaid
-%%{init: {'theme': 'base', 'themeVariables': {'primaryColor': '#18181B', 'primaryTextColor': '#F4F4F5', 'primaryBorderColor': '#3F3F46', 'lineColor': '#71717A', 'secondaryColor': '#27272A', 'tertiaryColor': '#09090B', 'fontFamily': 'ui-sans-serif, system-ui, sans-serif'}}}%%
+%%{init: {'theme': 'base', 'themeVariables': {'primaryColor': '#111827', 'primaryTextColor': '#F3F4F6', 'primaryBorderColor': '#374151', 'lineColor': '#6B7280', 'secondaryColor': '#1F2937', 'tertiaryColor': '#0D1117', 'fontFamily': 'ui-sans-serif, system-ui, sans-serif'}}}%%
 flowchart LR
     GH["GitHub 星标 + 星标列表"] --> S["pnpm sync (Node 24 TS)"]
     E["Embedding API (可选)"] --> S
@@ -136,8 +106,8 @@ flowchart LR
     S --> J["frontend/public/data/graph.json"]
     J --> W["静态站点 (Vite + d3-force)"]
 
-    classDef surface fill:#18181B,stroke:#3F3F46,color:#F4F4F5,stroke-width:1.2px
-    classDef accent fill:#8B5CF6,stroke:#8B5CF6,color:#FFFFFF,stroke-width:1.2px
+    classDef surface fill:#111827,stroke:#374151,color:#F3F4F6,stroke-width:1.2px
+    classDef accent fill:#A855F7,stroke:#A855F7,color:#FFFFFF,stroke-width:1.2px
     class GH,E,L,C,J,W surface
     class S accent
 ```
@@ -148,13 +118,30 @@ flowchart LR
 4. **分组**在连线图上执行 Louvain 社区发现，并在多次同步之间保持聚类编号、配色与名称稳定。
 5. **导出**静态 `graph.json`。节点布局由浏览器端的 `d3-force` 实时计算，不存储静态坐标。
 
-> [!TIP]
-> 可以先只配置 `GITHUB_TOKEN` 零成本启动，日后再补上 `EMBEDDING_API_KEY` 或 `LLM_API_KEY`，下一次增量同步会自动在原图谱上升级。
+可以先只配置 `GITHUB_TOKEN` 零成本启动，日后再补上 `EMBEDDING_API_KEY` 或 `LLM_API_KEY`，下一次增量同步会自动在原图谱上升级。
+
+### 常用命令与同步参数
+
+| 命令 | 作用 |
+| --- | --- |
+| `pnpm sync` | 拉取星标、加工新增或变化的仓库、连线聚类并写出站点数据 |
+| `pnpm export` | 仅基于本地缓存重算连线、聚类与 `graph.json`，不调用外部 API |
+| `pnpm dev` / `pnpm build` | 启动本地开发服务或执行类型检查并构建静态产物（`frontend/dist`） |
+| `pnpm lint` / `pnpm test` | 对管线与前端运行 TypeScript 检查与 Vitest 测试 |
+
+在 Actions 的 **Run workflow** 输入框填写，或本地运行在 `--` 之后（例如 `pnpm sync -- --full`）：
+
+| 参数 | 作用 |
+| --- | --- |
+| `--full` | 重新生成全部仓库的摘要与向量 |
+| `--llm-names` | 本次运行使用 LLM 为新聚类命名 |
+| `--recluster` | 丢弃历史聚类编号与名称并重新聚类 |
+| `--max-clusters N` | 覆盖本次运行的 `GRAPH_MAX_CLUSTERS` |
 
 ## 参考手册
 
 <details>
-<summary><strong>环境变量、服务商与同步参数</strong></summary>
+<summary><strong>环境变量、服务商预设与站点身份自定义</strong></summary>
 
 在 GitHub Actions 上，API 密钥存放在 **Secrets**（GitHub token 命名为 `STARS_TOKEN`），可调参数存放在 **Variables**（`EMBEDDING_BASE_URL`、`EMBEDDING_MODEL`、`LLM_BASE_URL`、`LLM_MODEL`、`LLM_OUTPUT_LANGUAGE`、`GRAPH_MAX_CLUSTERS`、`GRAPH_LLM_NAMES`、`SYNC_LLM_CONCURRENCY`）。本地运行时全部配置在 `.env` 中（完整注释见 [.env.example](.env.example)）。
 
@@ -185,21 +172,7 @@ flowchart LR
 - **零模型零成本**：`EMBEDDING_API_KEY` 与 `LLM_API_KEY` 均留空，仅靠 GitHub 话题、星标列表和语言完成聚类。
 - **Ollama（仅本地）**：将 `EMBEDDING_BASE_URL` 设为 `http://localhost:11434/v1`（如 `nomic-embed-text`），不适用于 GitHub Actions。
 
-### 同步参数
-
-在 Actions 的 **Run workflow** 输入框填写，或本地运行在 `--` 之后（例如 `pnpm sync -- --full`）：
-
-| 参数 | 作用 |
-| --- | --- |
-| `--full` | 重新生成全部仓库的摘要与向量 |
-| `--llm-names` | 本次运行使用 LLM 为新聚类命名 |
-| `--recluster` | 丢弃历史聚类编号与名称并重新聚类 |
-| `--max-clusters N` | 覆盖本次运行的 `GRAPH_MAX_CLUSTERS` |
-
-</details>
-
-<details>
-<summary><strong>自定义站点身份（site.config.json 与设置页）</strong></summary>
+### 自定义站点身份（`site.config.json` 与设置页）
 
 [site.config.json](site.config.json) 管理站点名称、标语、描述、图标、`appleIcon`、`ogImage`、主题色、默认语言（`auto`、`en` 或 `zh`）、公开地址 `url` 以及 `repository`（`owner/name`）。
 
@@ -210,18 +183,7 @@ flowchart LR
 </details>
 
 <details>
-<summary><strong>命令参考、目录结构与文档导航</strong></summary>
-
-### 常用命令
-
-| 命令 | 作用 |
-| --- | --- |
-| `pnpm sync` | 拉取星标、加工新增或变化的仓库、连线聚类并写出站点数据 |
-| `pnpm export` | 仅基于本地缓存重算连线、聚类与 `graph.json`，不调用外部 API |
-| `pnpm dev` / `pnpm build` | 启动本地开发服务或执行类型检查并构建静态产物（`frontend/dist`） |
-| `pnpm lint` / `pnpm test` | 对管线与前端运行 TypeScript 检查与 Vitest 测试 |
-
-提交 PR 前请运行 `pnpm lint && pnpm test && pnpm build`。
+<summary><strong>目录结构、延伸文档与常见问题排查</strong></summary>
 
 ### 目录结构
 
@@ -232,16 +194,15 @@ frontend/src/        main.ts（外壳）、store、router、palette、pages/、g
 .github/workflows/   ci.yml（检查、测试、构建）、pages.yml（每日同步与 Pages 部署）
 ```
 
+提交 PR 前请运行 `pnpm lint && pnpm test && pnpm build`。
+
 ### 延伸文档
 
 - 视觉设计规范：[DESIGN.md](DESIGN.md)
 - 产品背景与边界：[PRODUCT.md](PRODUCT.md)
 - AI 助手与贡献者说明：[AGENTS.md](AGENTS.md)
 
-</details>
-
-<details>
-<summary><strong>常见问题排查</strong></summary>
+### 常见问题排查
 
 | 现象 | 原因与处理 |
 | --- | --- |
@@ -257,5 +218,5 @@ frontend/src/        main.ts（外壳）、store、router、palette、pages/、g
 ---
 
 <p align="center">
-  <sub>基于 <a href="LICENSE">MIT License</a> 开源 &middot; 作者 <a href="https://github.com/Tendo33">Tendo33</a></sub>
+  <sub>基于 <a href="LICENSE">MIT License</a> 开源 · 作者 <a href="https://github.com/Tendo33">Tendo33</a></sub>
 </p>
