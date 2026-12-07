@@ -1,152 +1,117 @@
 <div align="center">
-  <a href="https://github.com/Tendo33/MyNebula">
-    <img src="docs/screenshots/logo.png" width="96" alt="MyNebula logo" />
-  </a>
 
-  <h1>MyNebula</h1>
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/hero-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="docs/assets/hero-light.svg">
+  <img alt="MyNebula" src="docs/assets/hero-light.svg" width="100%">
+</picture>
 
-  <p><strong>Your GitHub stars as a living semantic graph: related repositories pull together, and you explore by connection instead of scrolling a list.</strong></p>
+<br/>
 
-  <p><a href="README_en.md">中文</a> | English</p>
+<p><strong>Your GitHub stars as a living semantic graph: related repositories pull together, and you explore by connection instead of scrolling a list.</strong></p>
 
-  <p>
-    <img src="https://img.shields.io/badge/Node-24%2B-5FA04E?style=flat-square&logo=nodedotjs&logoColor=white" alt="Node 24+" />
-    <img src="https://img.shields.io/badge/TypeScript-3178C6?style=flat-square&logo=typescript&logoColor=white" alt="TypeScript" />
-    <img src="https://img.shields.io/badge/Vite-646CFF?style=flat-square&logo=vite&logoColor=white" alt="Vite" />
-    <img src="https://img.shields.io/badge/d3--force-000000?style=flat-square&logo=d3dotjs&logoColor=white" alt="d3-force" />
-    <img src="https://img.shields.io/badge/deploy-GitHub%20Pages-222?style=flat-square&logo=github" alt="GitHub Pages" />
-    <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-2EA043?style=flat-square" alt="MIT License" /></a>
-  </p>
+<p>
+  <a href="CHANGELOG.md"><img src="https://img.shields.io/badge/Release-v2.6.0-8B5CF6?style=flat-square&labelColor=18181B" alt="Release v2.6.0" /></a>
+  <img src="https://img.shields.io/badge/Node-24%2B-27272A?style=flat-square&labelColor=18181B&logo=nodedotjs&logoColor=E4E4E7" alt="Node 24+" />
+  <img src="https://img.shields.io/badge/TypeScript-Vite%206-27272A?style=flat-square&labelColor=18181B&logo=typescript&logoColor=E4E4E7" alt="TypeScript & Vite 6" />
+  <img src="https://img.shields.io/badge/Graph-d3--force-27272A?style=flat-square&labelColor=18181B&logo=d3dotjs&logoColor=E4E4E7" alt="d3-force" />
+  <img src="https://img.shields.io/badge/Deploy-GitHub%20Pages-27272A?style=flat-square&labelColor=18181B&logo=github&logoColor=E4E4E7" alt="GitHub Pages" />
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-3F3F46?style=flat-square&labelColor=18181B" alt="License: MIT" /></a>
+</p>
 
-  <p>
-    <a href="#what-it-is">What it is</a> ·
-    <a href="#get-your-own-nebula">Get your own</a> ·
-    <a href="#how-it-works">How it works</a> ·
-    <a href="#configuration">Configuration</a> ·
-    <a href="#local-development">Local dev</a>
-  </p>
+<p>
+  <a href="#capabilities">Capabilities</a> &nbsp;&middot;&nbsp;
+  <a href="#showcase">Showcase</a> &nbsp;&middot;&nbsp;
+  <a href="#quick-start">Quick Start</a> &nbsp;&middot;&nbsp;
+  <a href="#architecture">Architecture</a> &nbsp;&middot;&nbsp;
+  <a href="#reference">Reference</a>
+</p>
+
+<sub><strong>English</strong> &nbsp;·&nbsp; <a href="README_en.md">简体中文</a></sub>
+
 </div>
+
+<br/>
+
+## Capabilities
+
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <h3>01 · Live Force-Directed Graph</h3>
+      Starred repositories burst into topic clusters on load, settle, and drift gently (pausing on hidden tabs and respecting reduced motion). Hover previews a cluster; click highlights direct neighbours.
+    </td>
+    <td width="50%" valign="top">
+      <h3>02 · Shareable Filters &amp; Data Table</h3>
+      Filter by cluster, GitHub star list, timeline range, or query syntax such as <code>stars:&gt;1000</code>. Switch to a sortable Data table with inline details; every filter and selection persists in the URL hash.
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <h3>03 · Command Palette &amp; Deep Links</h3>
+      Search repositories, clusters, languages, and tags with <code>⌘K</code> / <code>Ctrl+K</code>. Every repository panel exposes summary, tags, GitHub / DeepWiki / zRead links, and ranked related repos.
+    </td>
+    <td width="50%" valign="top">
+      <h3>04 · Incremental Zero-Server Pipeline</h3>
+      About 1,200 lines of TypeScript run directly by Node 24 with zero runtime dependencies. State lives in <code>data/cache.json.gz</code> so daily GitHub Actions syncs only enrich new or changed stars.
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <h3>05 · Graceful Multi-Tier Degradation</h3>
+      Only <code>GITHUB_TOKEN</code> is required. Omit <code>LLM_API_KEY</code> to embed descriptions, topics, and READMEs directly; omit <code>EMBEDDING_API_KEY</code> too to link and cluster from GitHub metadata alone at zero cost.
+    </td>
+    <td width="50%" valign="top">
+      <h3>06 · Configurable Site Identity</h3>
+      Edit site name, tagline, icon, theme colour, default language, and public URL in <code>site.config.json</code>, override via <code>SITE_*</code> Actions variables, or publish changes from <strong>Settings &rsaquo; Site</strong>.
+    </td>
+  </tr>
+</table>
+
+## Showcase
+
+### Semantic Constellation View
+
+225 starred repositories rendered as logos and clustered automatically by topic, with cluster and GitHub star-list filters along the left rail.
 
 ![The graph view: 225 starred repositories as logos, clustered by topic, with the cluster and star-list filters down the left](docs/screenshots/graph.webp)
 
-## What it is
+### Neighbour Inspection & Detail Drawer
 
-MyNebula reads your GitHub stars, writes a short summary of each repository, and links every repository to the ones it is most similar to. Those links decide both where things sit on the canvas and which group they belong to, so a cluster like "agent frameworks" or "document parsing" appears on its own, without manual tagging.
-
-It ships as a static site plus an offline sync. There is no server and no database: a daily GitHub Actions run refreshes the data and redeploys to GitHub Pages. Reruns only process new or changed stars, so keeping it current costs close to nothing.
+Selecting a repository isolates its connected neighbours on the canvas while the right panel displays stars, tags, AI summary, external links, and ranked related repositories.
 
 ![A repository selected: its neighbours light up on the canvas, and the panel on the right shows stars, tags, summary and related repositories](docs/screenshots/details.webp)
 
-## Features
+## Quick Start
 
-- **Graph** (home): a live force-directed canvas. Groups burst out on load, settle, and drift gently. Hover a repository to preview its group; select one to light up just the repositories it links to.
-- **Filters**: group, GitHub star list, timeline range, and text search (`stars:>1000` works too). Every filter and selection lives in the URL, so views are shareable.
-- **Details**: summary, tags, links to GitHub / DeepWiki / zRead, and related repositories: the ones it links to on the graph, strongest first, plus same-tag and same-language lists.
-- **Data**: a sortable, filterable table of every repository. Click a name to read its details beside the table.
-- **Search** with `⌘K` / `Ctrl+K` across repositories, groups, languages, and tags.
-- English and Chinese UI, light / dark / system theme, keyboard and reduced-motion support.
+### Deploy Your Own Nebula (Fork + GitHub Actions)
 
-## Get your own nebula
+No clone required. Fork the repository and GitHub Actions syncs daily at `01:00 UTC`, on every push to `main`, and on manual dispatch.
 
-You do not need to clone anything. Fork the repository and GitHub Actions builds and hosts the site for you; it syncs daily at 01:00 UTC, on every push to `main`, and on demand.
+Prepare your keys:
 
-Have two keys ready:
+- **Required** — GitHub token: [create a classic token with `repo` and `user` scopes](https://github.com/settings/tokens/new?scopes=repo,user&description=MyNebula).
+- **Optional** — Embedding & LLM key (e.g. [SiliconFlow](https://cloud.siliconflow.cn/account/ak)): one key works for both `EMBEDDING_API_KEY` and `LLM_API_KEY`. Without any model key, the graph builds from GitHub metadata alone.
 
-- A GitHub token: [create a classic token with `repo` and `user` scopes](https://github.com/settings/tokens/new?scopes=repo,user&description=MyNebula).
-- Optional: an embedding API key, for example from [SiliconFlow](https://cloud.siliconflow.cn/account/ak), which makes the graph semantic. The same key works as `LLM_API_KEY`. Without any key the graph is built from GitHub metadata alone.
+Setup steps:
 
-Then:
+1. **Fork** this repository and enable workflows under the **Actions** tab of your fork.
+2. Open **Settings › Pages** and set **Source** to **GitHub Actions**.
+3. Open **Settings › Secrets and variables › Actions › Secrets** and add `STARS_TOKEN` (your GitHub token), plus optional `EMBEDDING_API_KEY` and `LLM_API_KEY`.
+4. Optionally override model or graph settings under **Variables** (see [Environment Variables](#reference)).
+5. Run **Actions › Sync and Deploy › Run workflow** (pass optional sync flags such as `--full`).
 
-1. Fork this repository, then open the **Actions** tab of your fork and enable workflows.
-2. **Settings › Pages**: set the source to **GitHub Actions**.
-3. **Settings › Secrets and variables › Actions**, under **Secrets**: add `STARS_TOKEN` (your GitHub token). `EMBEDDING_API_KEY` is optional and makes the graph semantic; `LLM_API_KEY` is optional and adds summaries.
-4. Optionally, under **Variables**, override the model settings listed in [Configuration](#configuration).
-5. **Actions › Sync and Deploy › Run workflow**. The input field accepts sync flags such as `--full` (see [sync flags](#sync-flags)).
+When the workflow finishes, your site is live at `https://<your-username>.github.io/MyNebula/`.
 
-When the run finishes, the site is at `https://<your-username>.github.io/MyNebula/`.
+> [!NOTE]
+> **Updating & Scheduling**: Click **Sync fork** on your fork whenever MyNebula ships a new release to redeploy automatically. GitHub pauses scheduled workflows in public repositories after 60 days without activity — re-enable it in **Actions** or click **Sync fork** if daily runs pause. The sync cache persists in Actions cache to stay incremental; if evicted, the next run rebuilds it once.
 
-**Updating**: when MyNebula gets a new version, click **Sync fork** on your fork's page. That pushes to `main`, which redeploys the site with the new code.
+> [!IMPORTANT]
+> **Privacy**: Sites deployed to GitHub Pages are public, including summaries of your starred repositories. To keep your graph private, serve `frontend/dist` behind an access layer such as Cloudflare Access — relative paths and hash routing work on any static host.
 
-**Keeping it running**: GitHub pauses scheduled workflows in public repositories after 60 days without activity. If the daily sync stops, re-enable it from the **Actions** tab, or click **Sync fork**. The sync cache lives in the Actions cache, so scheduled runs stay incremental; if the cache is evicted, the next run rebuilds it and pays for one full sync.
+### Local Development
 
-**Privacy**: the published site is public, including summaries of your starred repositories. Keep it private by serving `frontend/dist` behind an access layer such as Cloudflare Access instead. Any static host works, because the build uses relative paths and hash routing.
-
-**Make it yours**: [site.config.json](site.config.json) holds the site name, tagline, description, icon, theme colour, default language, public URL, and `repository`. On the deployed site, **Settings › Site** edits the values stored in that file. `repository` ships empty: fill in your fork as `owner/name` once, because saving writes to that repository. The site fields stay closed until a write key is entered. Saving asks for a GitHub token that can write only that repository: a fine-grained token with Contents access on this repo. It stays in the browser tab. Without that token the form cannot publish, so a visitor cannot change the site. Pasting the same token as `STARS_TOKEN` can also save, and that token can change every repository it can reach. The save starts another sync and deploy. With the cache in place, that has lately taken a minute or two, and the run waits if one is already going. If it fails, the repository already has the new values and the published site stays as it is until a later sync succeeds. You can also edit the file in the fork; the next build updates the wordmark, tab title, favicon, and social preview. Put your own icon in `frontend/public/` and set `icon` to its file name (plus `appleIcon` for the 180px home-screen icon); set `ogImage` for the share card and `url` to the deployed address so social metadata uses absolute links. Icons uploaded from Settings are limited to 1 MB. Each field can also be set as an Actions variable (`SITE_NAME`, `SITE_TAGLINE`, `SITE_DESCRIPTION`, `SITE_ICON`, `SITE_APPLE_ICON`, `SITE_OG_IMAGE`, `SITE_THEME_COLOR`, `SITE_DEFAULT_LANGUAGE`, `SITE_URL`, `SITE_REPOSITORY`), which overrides the file. A field with a variable set is locked in Settings, and the build keeps the variable. Leave the language as `auto` to follow each visitor's browser, or set `en` / `zh` to force the first visit.
-
-## Configuration
-
-On GitHub Actions, keys go in **Secrets** (the GitHub token is named `STARS_TOKEN` there) and the workflow reads these **Variables**: `EMBEDDING_BASE_URL`, `EMBEDDING_MODEL`, `LLM_BASE_URL`, `LLM_MODEL`, `LLM_OUTPUT_LANGUAGE`, `GRAPH_MAX_CLUSTERS`, `GRAPH_LLM_NAMES`, `SYNC_LLM_CONCURRENCY`. For a local run, everything goes in `.env`; `.env.example` lists each setting with comments.
-
-| Variable | Default | Purpose |
-| --- | --- | --- |
-| `GITHUB_TOKEN` | required | Reads your stars and star lists. Stored as the `STARS_TOKEN` secret on Actions. |
-| `EMBEDDING_API_KEY` | empty | Key for the embedding endpoint. Without it repos are linked and grouped by topics, star lists, and language; no API is called beyond GitHub. |
-| `EMBEDDING_BASE_URL` | `https://api.siliconflow.cn/v1` | Any OpenAI-compatible endpoint. Actions only calls hosts named in `ALLOWED_API_HOSTS` in `.github/workflows/pages.yml`; add another provider's host there. |
-| `EMBEDDING_MODEL` | `BAAI/bge-m3` | Multilingual, works well for mixed Chinese and English. |
-| `LLM_API_KEY` | empty | Enables summaries, tags, and LLM cluster names. Works with or without an embedding key. Leave empty to skip. |
-| `LLM_BASE_URL` | `https://api.siliconflow.cn/v1` | Any OpenAI-compatible chat endpoint. Same Actions host list as the embedding URL. |
-| `LLM_MODEL` | `Qwen/Qwen3-30B-A3B-Instruct-2507` | Chat model for summaries and names. |
-| `LLM_OUTPUT_LANGUAGE` | `zh` | `zh` or `en` for generated text. |
-| `GRAPH_LLM_NAMES` | `false` | Name new clusters with the LLM instead of their top tags. |
-| `GRAPH_MAX_CLUSTERS` | `12` | Upper bound on sizable groups. |
-| `SYNC_BATCH_SIZE` | `100` | Repositories per embedding request and per saved checkpoint. |
-| `SYNC_LLM_CONCURRENCY` | `4` | Parallel LLM requests; lower it if you hit HTTP 429. |
-| `SYNC_README_MAX_LENGTH` | `10000` | README characters used for summaries and embeddings. |
-| `NEBULA_CACHE`, `NEBULA_OUTPUT` | `data/cache.json.gz`, `frontend/public/data` | Cache and output paths. |
-
-### Providers
-
-- **SiliconFlow** (the default): one key covers both embeddings and the LLM. The account needs a positive balance; calls return HTTP 402 otherwise, even for models priced near zero.
-- **DeepSeek** for the LLM: set `LLM_BASE_URL=https://api.deepseek.com` and a DeepSeek model such as `deepseek-chat`. DeepSeek has no embedding API, so keep a separate embedding provider.
-- **No LLM**: leave `LLM_API_KEY` empty. Repositories are embedded from their description, topics, and README, and groups are named from their most distinctive tags. Only embedding calls cost anything.
-- **No embedding provider either**: leave `EMBEDDING_API_KEY` empty too. The graph is built from topics, star lists, and language alone, so it costs nothing and still clusters; adding a key later upgrades the next sync in place.
-- **Ollama** (local only): point `EMBEDDING_BASE_URL` at `http://localhost:11434/v1` with a model such as `nomic-embed-text`. This does not work on GitHub Actions.
-
-### Sync flags
-
-Pass these in the **Run workflow** input on Actions, or after `--` locally (e.g. `pnpm sync -- --full`):
-
-| Flag | Effect |
-| --- | --- |
-| `--full` | Re-summarize and re-embed every repository. |
-| `--llm-names` | Name new clusters with the LLM for this run. |
-| `--recluster` | Forget previous cluster ids and names. |
-| `--max-clusters N` | Override `GRAPH_MAX_CLUSTERS`. |
-
-## How it works
-
-```mermaid
-flowchart LR
-    GH["GitHub stars + star lists"] --> S["pnpm sync"]
-    E["Embedding API"] --> S
-    L["LLM API (optional)"] --> S
-    S -->|incremental cache| C[("data/cache.json.gz")]
-    S --> J["graph.json"]
-    J --> W["Static site"]
-```
-
-1. **Fetch** every starred repository and your star lists.
-2. **Enrich** new or changed repositories only: read the README, optionally write an LLM summary and tags, then compute an embedding.
-3. **Link** each repository to its closest neighbours. The score blends embedding similarity (65%), shared tags (20%), same star list (10%), and same language (5%).
-4. **Group** the link graph into communities (Louvain). Group ids, colours, and names carry over between syncs.
-5. **Export** static JSON. The browser runs the force layout on the links, so nothing about positions is stored.
-
-The pipeline is about 1,200 lines of TypeScript that Node 24 runs directly, with no runtime dependencies. The site uses only `d3-force`.
-
-## Troubleshooting
-
-| Symptom | Cause and fix |
-| --- | --- |
-| `401` / `Bad credentials` from GitHub | The token is expired or revoked. Create a new one. |
-| `401` / `Token is invalid` from the embedding or LLM API | Wrong or revoked key. |
-| `402` / `balance is insufficient` | The provider account has no balance. Top it up, or switch provider. |
-| `429` during summaries | Lower `SYNC_LLM_CONCURRENCY`. |
-| Star lists missing | The lists request failed after retries. Previous lists are kept, and the next sync picks them up. A token with limited scopes may not see lists; this was tested with a classic token scoped `repo` and `user`. |
-| Empty graph | No site data yet. Run the workflow (or `pnpm sync` locally), or check that the token can read your stars. |
-
-## Local development
-
-Clone only if you want to change MyNebula or run the sync on your own machine. You need Node 24+, pnpm, a GitHub token, and an embedding API key.
+Clone only if you want to customize code or run the sync locally (requires **Node 24+** and **pnpm**):
 
 ```bash
 git clone https://github.com/Tendo33/MyNebula.git
@@ -157,26 +122,140 @@ pnpm sync              # writes frontend/public/data/
 pnpm dev               # http://localhost:5173
 ```
 
-For reference, a first sync of 225 stars with LLM summaries took about 5 minutes. The next run reused everything and finished in seconds without any paid calls.
+For reference, an initial sync of 225 stars with LLM summaries took about 5 minutes; subsequent reruns reused the cache and finished in seconds with zero paid API calls.
 
-| Command | What it does |
-| --- | --- |
-| `pnpm sync` | Fetch, enrich new or changed stars, link, group, and write the site data. |
-| `pnpm export` | Rebuild links, groups, and site data from the cache without any API calls. |
-| `pnpm dev` / `pnpm build` | Run or build the site. |
-| `pnpm lint` / `pnpm test` | Type-check and test the pipeline and site. |
+## Architecture
 
-Before a pull request, run `pnpm lint && pnpm test && pnpm build`.
+```mermaid
+%%{init: {'theme': 'base', 'themeVariables': {'primaryColor': '#18181B', 'primaryTextColor': '#F4F4F5', 'primaryBorderColor': '#3F3F46', 'lineColor': '#71717A', 'secondaryColor': '#27272A', 'tertiaryColor': '#09090B', 'fontFamily': 'ui-sans-serif, system-ui, sans-serif'}}}%%
+flowchart LR
+    GH["GitHub Stars + Star Lists"] --> S["pnpm sync (Node 24 TS)"]
+    E["Embedding API (optional)"] --> S
+    L["LLM API (optional)"] --> S
+    S -->|incremental state| C[("data/cache.json.gz")]
+    S --> J["frontend/public/data/graph.json"]
+    J --> W["Static Site (Vite + d3-force)"]
 
-```text
-pipeline/          sync.ts (CLI, cache), remote.ts (GitHub and model calls),
-                   graph.ts (scores, links, output), cluster.ts (Louvain, naming)
-frontend/src/      main.ts (shell), store, router, palette, pages/, graph/ (canvas, styles)
-.github/workflows/ ci.yml (types, tests, build), pages.yml (sync and deploy)
+    classDef surface fill:#18181B,stroke:#3F3F46,color:#F4F4F5,stroke-width:1.2px
+    classDef accent fill:#8B5CF6,stroke:#8B5CF6,color:#FFFFFF,stroke-width:1.2px
+    class GH,E,L,C,J,W surface
+    class S accent
 ```
 
-Design rules live in [DESIGN.md](DESIGN.md), product context in [PRODUCT.md](PRODUCT.md), and contributor notes for AI assistants in [AGENTS.md](AGENTS.md).
+1. **Fetch** every starred repository along with your GitHub star lists.
+2. **Enrich** new or changed repositories only: read the README, optionally generate an LLM summary and tags, and compute a semantic embedding.
+3. **Link** each repository to its closest neighbours using fixed blended weights: **65%** embedding similarity, **20%** shared normalized tags, **10%** same star list, and **5%** same language.
+4. **Group** the link graph into communities via Louvain community detection, aligning cluster IDs, colours, and names across syncs.
+5. **Export** static `graph.json`. The browser runs the `d3-force` layout live on the links, so no static coordinates are stored.
 
-## License
+> [!TIP]
+> You can start with `GITHUB_TOKEN` alone (zero external model cost) and add `EMBEDDING_API_KEY` or `LLM_API_KEY` later — the next incremental sync upgrades your existing graph in place.
 
-MIT, see [LICENSE](LICENSE).
+## Reference
+
+<details>
+<summary><strong>Environment Variables, Providers &amp; Sync Flags</strong></summary>
+
+On GitHub Actions, store API keys under **Secrets** (with the GitHub token named `STARS_TOKEN`) and tuning overrides under **Variables** (`EMBEDDING_BASE_URL`, `EMBEDDING_MODEL`, `LLM_BASE_URL`, `LLM_MODEL`, `LLM_OUTPUT_LANGUAGE`, `GRAPH_MAX_CLUSTERS`, `GRAPH_LLM_NAMES`, `SYNC_LLM_CONCURRENCY`). Locally, place everything in `.env` (see [.env.example](.env.example)).
+
+### Pipeline Configuration
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `GITHUB_TOKEN` | required | Reads stars and star lists (stored as `STARS_TOKEN` secret on Actions) |
+| `EMBEDDING_API_KEY` | empty | Embedding endpoint key; omit to link &amp; cluster by topics, star lists, and language only |
+| `EMBEDDING_BASE_URL` | `https://api.siliconflow.cn/v1` | Any OpenAI-compatible endpoint (Actions restricts hosts to `ALLOWED_API_HOSTS` in `.github/workflows/pages.yml`) |
+| `EMBEDDING_MODEL` | `BAAI/bge-m3` | Multilingual embedding model suited for mixed Chinese and English repos |
+| `LLM_API_KEY` | empty | Enables AI summaries, tags, and optional LLM cluster naming; leave empty to skip |
+| `LLM_BASE_URL` | `https://api.siliconflow.cn/v1` | Any OpenAI-compatible chat endpoint (same Actions host allowlist) |
+| `LLM_MODEL` | `Qwen/Qwen3-30B-A3B-Instruct-2507` | Chat model for summaries and cluster naming |
+| `LLM_OUTPUT_LANGUAGE` | `zh` | Output language for generated text (`zh` or `en`) |
+| `GRAPH_LLM_NAMES` | `false` | Name new clusters with the LLM instead of their most distinctive tags |
+| `GRAPH_MAX_CLUSTERS` | `12` | Upper bound on sizable clusters |
+| `SYNC_BATCH_SIZE` | `100` | Repositories per embedding batch and cache checkpoint |
+| `SYNC_LLM_CONCURRENCY` | `4` | Parallel LLM requests (lower if you hit HTTP 429) |
+| `SYNC_README_MAX_LENGTH` | `10000` | README character cap for summaries and embeddings |
+| `NEBULA_CACHE` / `NEBULA_OUTPUT` | `data/cache.json.gz` / `frontend/public/data` | Incremental cache and static JSON output paths |
+
+### Provider Presets
+
+- **SiliconFlow (default)**: One key covers both embeddings and chat. Account must hold a positive balance or calls return HTTP 402 even for near-zero-priced models.
+- **DeepSeek (LLM only)**: Set `LLM_BASE_URL=https://api.deepseek.com` and e.g. `LLM_MODEL=deepseek-chat`; pair with a separate embedding provider.
+- **No LLM**: Leave `LLM_API_KEY` empty to embed descriptions, topics, and READMEs directly and name clusters from distinctive tags.
+- **No Embedding &amp; No LLM**: Leave both keys empty to cluster solely from GitHub topics, star lists, and language at zero cost.
+- **Ollama (local only)**: Point `EMBEDDING_BASE_URL` to `http://localhost:11434/v1` (e.g. `nomic-embed-text`). Not available on GitHub Actions.
+
+### Sync Flags
+
+Pass in the Actions **Run workflow** input field or locally after `--` (e.g. `pnpm sync -- --full`):
+
+| Flag | Effect |
+| --- | --- |
+| `--full` | Re-summarize and re-embed every repository |
+| `--llm-names` | Name new clusters with the LLM for this run |
+| `--recluster` | Reset previous cluster IDs and names |
+| `--max-clusters N` | Override `GRAPH_MAX_CLUSTERS` for this run |
+
+</details>
+
+<details>
+<summary><strong>Customizing Site Identity (site.config.json &amp; Settings)</strong></summary>
+
+[site.config.json](site.config.json) controls the site name, tagline, description, icon, `appleIcon`, `ogImage`, theme colour, default language (`auto`, `en`, or `zh`), public `url`, and `repository` (`owner/name`).
+
+- **In-browser editing (`Settings › Site`)**: `repository` ships empty so forks never write upstream. Fill in your fork (`owner/name`) once and provide a fine-grained GitHub token with **Contents** write permission scoped solely to your fork. The token stays only in the current browser tab — never committed or bundled. Saving commits `site.config.json` to `main` and triggers a fresh sync and deploy.
+- **Custom icons &amp; share cards**: Place icons in `frontend/public/` and set `icon`, `appleIcon` (180px), and `ogImage`; set `url` to your deployed URL so social metadata emits absolute links. Uploaded icons in Settings are capped at **1 MB**.
+- **Environment variable overrides**: Every field can also be set via Actions Variables (`SITE_NAME`, `SITE_TAGLINE`, `SITE_DESCRIPTION`, `SITE_ICON`, `SITE_APPLE_ICON`, `SITE_OG_IMAGE`, `SITE_THEME_COLOR`, `SITE_DEFAULT_LANGUAGE`, `SITE_URL`, `SITE_REPOSITORY`). Non-empty variables override `site.config.json` at build time and lock the corresponding field in Settings.
+
+</details>
+
+<details>
+<summary><strong>Commands, Project Structure &amp; Docs</strong></summary>
+
+### Scripts
+
+| Command | Purpose |
+| --- | --- |
+| `pnpm sync` | Fetch stars, enrich new/changed repos, link, cluster, and write site data |
+| `pnpm export` | Rebuild links, clusters, and `graph.json` from local cache without API calls |
+| `pnpm dev` / `pnpm build` | Start Vite dev server or type-check &amp; build static bundle (`frontend/dist`) |
+| `pnpm lint` / `pnpm test` | Run TypeScript checks and Vitest test suite across pipeline &amp; frontend |
+
+Before opening a pull request, run `pnpm lint && pnpm test && pnpm build`.
+
+### Repository Layout
+
+```text
+pipeline/            sync.ts (CLI, cache), remote.ts (GitHub & model calls),
+                     graph.ts (scoring, edges, export), cluster.ts (Louvain, naming)
+frontend/src/        main.ts (shell), store, router, palette, pages/, graph/ (canvas, style)
+.github/workflows/   ci.yml (lint, test, build), pages.yml (daily sync & Pages deploy)
+```
+
+### Additional Documentation
+
+- Design system &amp; visual tokens: [DESIGN.md](DESIGN.md)
+- Product scope &amp; decisions: [PRODUCT.md](PRODUCT.md)
+- Agent &amp; contributor guidelines: [AGENTS.md](AGENTS.md)
+
+</details>
+
+<details>
+<summary><strong>Troubleshooting</strong></summary>
+
+| Symptom | Cause &amp; Fix |
+| --- | --- |
+| `401` / `Bad credentials` from GitHub | Token expired or revoked — generate a fresh token and update `STARS_TOKEN` / `.env`. |
+| `401` / `Token is invalid` from model API | Incorrect or revoked `EMBEDDING_API_KEY` or `LLM_API_KEY`. |
+| `402` / `balance is insufficient` | Provider account has zero balance — top up or switch provider. |
+| `429` during summaries | Reduce `SYNC_LLM_CONCURRENCY`. |
+| Star lists missing | Lists request failed after retries (previous lists are preserved for the next sync), or token lacks scopes; classic tokens with `repo` and `user` scopes are verified to work. |
+| Empty graph | No site data generated yet — run the workflow or `pnpm sync` locally and verify the token can read your stars. |
+
+</details>
+
+---
+
+<p align="center">
+  <sub>Released under the <a href="LICENSE">MIT License</a> &middot; Built by <a href="https://github.com/Tendo33">Tendo33</a></sub>
+</p>
