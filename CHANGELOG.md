@@ -7,6 +7,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.7.0] - 2026-12-07
+
+### Added
+- **Graph workspace upgrades**: interactive cluster territories and click-to-filter centroid pills, active filter chips bar on the stage, single-cluster context card, live zoom percentage readout, random repository discovery (`R`), previous/next repository stepping (`K` / `J`), keyboard shortcuts dialog (`?`), and live canvas preview when hovering rail clusters or repository list items.
+- **Data table & export upgrades**: language and star-list dropdown filters, inline search clear, `owner/repo` split typography, hover-revealed GitHub jump link, total stars readout, and RFC-4180 CSV export (UTF-8 BOM + spreadsheet formula neutralization).
+- **Command palette `>` actions & match highlighting**: jump across pages, toggle theme/language/connections/avatars/cluster labels directly from `Cmd/Ctrl+K`, with relevance ranking and highlighted matches.
+- **Settings insights & presets**: cluster distribution bar, top-language quick links, JSON & CSV snapshot downloads, interactive sync command presets with copy button, live header preview in Site settings, and a `Cluster Labels` toggle.
+- **Pipeline CLI diagnostics**: `pnpm stats` inspects cache health without touching network or disk, and `--dry-run` previews pending sync/export work safely.
+
+### Changed
+- **Backend architecture acceleration (10×–140× faster)**:
+  - Hybrid `MN01` single-file binary cache compresses JSON metadata while storing raw SHA-256-checksummed `Float32Array` embeddings (35× faster save, 12× faster load, backward-compatible with legacy `.json.gz` caches).
+  - Incremental `O(Δ·N)` top-K graph index reuses surviving neighbor tables across runs (27×–143× faster on incremental & zero-change runs) with exact `TopKTable` neighbor deduplication, while large graphs (`N > 600`) scale linearly via 64-dim CountSketch Spherical IVF + exact re-ranking.
+  - Flat CSR zero-allocation Louvain community detection (10× faster at `N = 2000`).
+  - Parallel GitHub star pagination (with `rel="next"` fallback), 1-RTT inlined GraphQL star lists, concurrent README SHA batches, and parallel LLM cluster naming.
+- **Unified state-transition motion system & copy polish**:
+  - Persistent topbar with GPU-composited sliding ink tab indicator and subtle page crossfade; matched enter/exit transitions on dialogs, hover card (40ms hover-intent debounce), rail, and details panel.
+  - Refresh-rate-independent (`dt`-normalized) canvas focus damping, interruptible `380ms easeOutQuart` camera transitions, and live `prefers-reduced-motion` switching.
+  - Deduplicated shared synonym/palette/UI helpers across frontend and pipeline, trimmed CSS by 42%, and refined bilingual (`en` / `zh`) terminology.
+
+### Fixed
+- Guarded mixed-embedding upper-bound pruning, sparse-embedding IVF metadata candidates, GraphQL partial field errors, strict embedding batch index/dimension validation, and CSV formula injection.
+- Improved keyboard accessibility across the command palette (`combobox` ARIA, native button Enter, `inert` during exit), collapsed rail sections (`inert`), closing details panels (focus return), and manual dark/light `theme-color` meta syncing.
+- Enforced CI guard against `@ts-ignore`, `@ts-nocheck`, and `eslint-disable` directives in source files.
+
 ## [2.6.0] - 2026-11-30
 
 ### Added
