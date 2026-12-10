@@ -2,6 +2,17 @@ import { html, type Raw } from './html';
 import { extractHighlightTerms } from './search';
 import type { ClusterInfo, GraphNode } from './types';
 
+/** Strip single-line Markdown code backticks for plain-text previews and tooltips. */
+export const stripInlineCode = (text: string): string => text.replace(/`([^`\n]+)`/g, '$1');
+
+/** Render balanced single-line `` `code` `` spans as `<code>` while HTML-escaping all text. */
+export const formatInlineCode = (text: string): Raw => {
+  if (!text.includes('`')) return html`${text}`;
+  const parts = text.split(/`([^`\n]+)`/g);
+  if (parts.length === 1) return html`${text}`;
+  return html`${parts.map((part, i) => (i % 2 === 1 ? html`<code class="inline-code">${part}</code>` : part))}`;
+};
+
 /** Highlight query terms inside plain text safely (all text is HTML-escaped). */
 export const highlightMatch = (text: string, query: string): Raw => {
   const terms = extractHighlightTerms(query);

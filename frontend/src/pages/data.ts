@@ -1,13 +1,14 @@
-import { focusRelatedItem, focusRelatedTab, moveRelatedItem, moveRelatedTab, renderDetails, type DetailsState } from '../graph/details';
+import { focusRelatedItem, focusRelatedTab, moveRelatedItem, moveRelatedTab, renderDetails, syncDetailsSummary, toggleDetailsSummary, type DetailsState } from '../graph/details';
 import { readCsvParam } from '../graph/route';
 import { avatarUrl, html, onAction, qs, type Raw } from '../html';
 import { t } from '../i18n';
 import { icon } from '../icons';
 import { currentRoute, navigate, onRoute } from '../router';
+import { renderSelect, setSelectValue } from '../select';
 import { site } from '../site';
 import { store } from '../store';
 import { UNCATEGORIZED_LIST_ID, type ClusterInfo, type GraphNode } from '../types';
-import { arrowListNav, avatarMarkup, compactCount, copyWithFeedback, downloadFile, errorState, formatDate, highlightMatch, loadingState, preserveFocus, reducedMotion, repoNameMarkup, reposToCsv, reposToMarkdown } from './common';
+import { arrowListNav, avatarMarkup, compactCount, copyWithFeedback, downloadFile, errorState, formatDate, highlightMatch, loadingState, preserveFocus, reducedMotion, repoNameMarkup, reposToCsv, reposToMarkdown, stripInlineCode } from './common';
 import {
   DATA_PAGE_SIZES,
   filterRepos,
@@ -133,7 +134,12 @@ export const mountData = (root: HTMLElement): (() => void) => {
           </label>
           <div class="data-selects" data-region="selects"></div>
           <div class="mobile-sort">
-            <select class="select" data-sort-field aria-label="${t('data.sort')}">${SORT_OPTIONS.map(([v, l]) => html`<option value="${v}">${t(l)}</option>`)}</select>
+            ${renderSelect({
+              attrs: html`data-sort-field`,
+              ariaLabel: t('data.sort'),
+              value: sort.field,
+              options: SORT_OPTIONS.map(([v, l]) => ({ value: v, label: t(l) })),
+            })}
             <button class="btn btn-outline btn-icon" data-act="sort-dir" aria-label="${t('data.sort_direction')}" data-region="sort-dir"></button>
           </div>
           <span class="data-count muted tabular" data-region="count" aria-live="polite"></span>
@@ -172,6 +178,7 @@ export const mountData = (root: HTMLElement): (() => void) => {
       return;
     }
     const sameRepo = renderedDetailsId === node.id;
+    if (!sameRepo) details.summaryExpanded = false;
     const prevScroll = sameRepo ? (region.querySelector<HTMLElement>('.details-body')?.scrollTop ?? 0) : 0;
     renderedDetailsId = node.id;
     region.inert = false;
@@ -179,6 +186,7 @@ export const mountData = (root: HTMLElement): (() => void) => {
     const idx = ids.indexOf(node.id);
     const nav = idx >= 0 && ids.length > 1 ? { hasPrev: idx > 0, hasNext: idx < ids.length - 1 } : undefined;
     region.innerHTML = renderDetails(node, { ...details, skipSwapAnim: sameRepo, topic: q.topic, month: q.month, nav, languages: q.languages, lists: q.lists, clusters: q.clusters }).value;
+    syncDetailsSummary(region);
     if (sameRepo && prevScroll > 0) {
       const body = region.querySelector<HTMLElement>('.details-body');
       if (body) body.scrollTop = prevScroll;
@@ -238,7 +246,7 @@ export const mountData = (root: HTMLElement): (() => void) => {
       const offset = (page - 1) * pageSize;
       const rows = filtered.slice(offset, offset + pageSize);
 
-      (el('[data-sort-field]') as HTMLSelectElement).value = sort.field;
+      setSelectValue(el('[data-sort-field]'), sort.field);
       el('[data-region="sort-dir"]').innerHTML = icon(sort.direction === 'asc' ? 'arrowUp' : 'arrowDown').value;
       const clearBtn = root.querySelector<HTMLElement>('[data-act="clear-search"]');
       if (clearBtn) clearBtn.hidden = !q.query;
@@ -261,8 +269,38 @@ export const mountData = (root: HTMLElement): (() => void) => {
         const activeLang = q.languages.size === 1 ? [...q.languages][0] : '';
         const activeList = q.lists.size === 1 ? [...q.lists][0] : '';
         el('[data-region="selects"]').innerHTML = html`
-          ${topLangs.length ? html`<select class="select data-select ${q.languages.size ? 'is-active' : ''}" data-filter-lang aria-label="${t('data.language')}"><option value="">${t('data.all_languages')}</option>${q.languages.size > 1 ? html`<option value="__multi__" selected disabled>${t('data.selected_languages', { count: q.languages.size })}</option>` : ''}${topLangs.map(([l, c]) => html`<option value="${l}" ${activeLang === l ? 'selected' : ''}>${l} (${c})</option>`)}</select>` : ''}
-          ${starLists.length ? html`<select class="select data-select ${q.lists.size ? 'is-active' : ''}" data-filter-list aria-label="${t('graph.my_lists')}"><option value="">${t('data.all_lists')}</option>${q.lists.size > 1 ? html`<option value="__multi__" selected disabled>${t('data.selected_lists', { count: q.lists.size })}</option>` : ''}${starLists.map((l) => html`<option value="${l.id}" ${activeList === l.id ? 'selected' : ''}>${l.id === UNCATEGORIZED_LIST_ID ? t('graph.uncategorized') : l.name} (${l.repo_count})</option>`)}</select>` : ''}`.value;
+          ${topLangs.length
+            ? renderSelect({
+                attrs: html`data-filter-lang`,
+                className: `data-select${q.languages.size ? ' is-active' : ''}`,
+                ariaLabel: t('data.language'),
+                value: activeLang,
+                displayLabel: q.languages.size > 1 ? t('data.selected_languages', { count: q.languages.size }) : undefined,
+                selectedValues: q.languages.size > 1 ? q.languages : undefined,
+                options: [
+                  { value: '', label: t('data.all_languages') },
+                  ...topLangs.map(([l, c]) => ({ value: l, label: l, count: c })),
+                ],
+              })
+            : ''}
+          ${starLists.length
+            ? renderSelect({
+                attrs: html`data-filter-list`,
+                className: `data-select${q.lists.size ? ' is-active' : ''}`,
+                ariaLabel: t('graph.my_lists'),
+                value: activeList,
+                displayLabel: q.lists.size > 1 ? t('data.selected_lists', { count: q.lists.size }) : undefined,
+                selectedValues: q.lists.size > 1 ? q.lists : undefined,
+                options: [
+                  { value: '', label: t('data.all_lists') },
+                  ...starLists.map((l) => ({
+                    value: l.id,
+                    label: l.id === UNCATEGORIZED_LIST_ID ? t('graph.uncategorized') : l.name,
+                    count: l.repo_count,
+                  })),
+                ],
+              })
+            : ''}`.value;
 
         const sortedClusters = clusters.map((c) => ({ c, count: clusterCounts.get(c.id) ?? 0 })).filter((x) => x.count > 0 || q.clusters.has(x.c.id)).sort((a, b) => b.count - a.count || a.c.name.localeCompare(b.c.name));
         el('[data-region="chips"]').innerHTML = html`
@@ -296,7 +334,7 @@ export const mountData = (root: HTMLElement): (() => void) => {
               ${sortHeader(t('data.last_commit'), 'last_commit_time', 'num col-date col-opt')}
             </tr></thead>
             <tbody>${rows.map((r) => {
-              const summaryText = r.ai_summary || r.description || '';
+              const summaryText = stripInlineCode(r.ai_summary || r.description || '');
               return html`<tr data-row="${r.id}" class="${r.id === selectedId ? 'is-selected' : ''}">
                 <td><div class="repo-cell">${repoBtn(r)}<a class="repo-ext-link" href="${r.html_url}" target="_blank" rel="noopener noreferrer" title="${t('graph.open_github')}" aria-label="${t('graph.open_github')}: ${r.full_name}">${icon('external')}</a></div></td>
                 <td><p class="clamp-2 muted" title="${summaryText}">${summaryText ? highlightMatch(summaryText, q.query) : '—'}</p></td>
@@ -312,7 +350,7 @@ export const mountData = (root: HTMLElement): (() => void) => {
         </div>
         <ul class="repo-list mobile-only">
           ${rows.map((r) => {
-            const summaryText = r.ai_summary || r.description || '';
+            const summaryText = stripInlineCode(r.ai_summary || r.description || '');
             return html`<li data-row="${r.id}" class="${r.id === selectedId ? 'is-selected' : ''}">
               ${repoBtn(r)}
               <p class="clamp-2 muted small">${summaryText ? highlightMatch(summaryText, q.query) : t('data.no_summary')}</p>
@@ -329,7 +367,13 @@ export const mountData = (root: HTMLElement): (() => void) => {
 
       el('[data-region="pager"]').innerHTML = filtered.length
         ? html`<label class="muted small pager-size"><span class="hide-xs">${t('data.rows_per_page')}</span>
-            <select class="select select-sm" data-page-size>${DATA_PAGE_SIZES.map((sz) => html`<option value="${sz}" ${sz === pageSize ? 'selected' : ''}>${sz}</option>`)}</select>
+            ${renderSelect({
+              attrs: html`data-page-size`,
+              className: 'select-sm tabular',
+              ariaLabel: t('data.rows_per_page'),
+              value: String(pageSize),
+              options: DATA_PAGE_SIZES.map((sz) => ({ value: String(sz), label: String(sz) })),
+            })}
           </label>
           <span class="muted small tabular">${t('data.showing', { start: offset + 1, end: offset + rows.length, total: filtered.length })}</span>
           <span class="pager-buttons">
@@ -391,6 +435,7 @@ export const mountData = (root: HTMLElement): (() => void) => {
       'prev-repo': () => stepSelectedRepo(-1),
       'next-repo': () => stepSelectedRepo(1),
       'close-details': () => select(null),
+      'toggle-summary': () => toggleDetailsSummary(root.querySelector('[data-region="details"]'), details),
       'related-tab': (btn) => {
         details.relatedTab = btn.dataset.tab as DetailsState['relatedTab'];
         renderDetailsRegion();
@@ -522,7 +567,7 @@ export const mountData = (root: HTMLElement): (() => void) => {
     }, 150);
   };
   const onChange = (e: Event) => {
-    const target = e.target as HTMLSelectElement;
+    const target = e.target as HTMLButtonElement | HTMLSelectElement;
     if (target.matches('[data-page-size]')) {
       pageSize = Number(target.value);
       update(true, false);
@@ -575,10 +620,12 @@ export const mountData = (root: HTMLElement): (() => void) => {
     if (Number.isFinite(id)) select(id);
   };
 
+  const onResize = () => syncDetailsSummary(root.querySelector('[data-region="details"]'));
   root.addEventListener('click', onRowClick);
   root.addEventListener('input', onInput);
   root.addEventListener('change', onChange);
   document.addEventListener('keydown', onKey);
+  window.addEventListener('resize', onResize, { passive: true });
   return () => {
     window.clearTimeout(searchTimer);
     window.clearTimeout(detailsClearTimer);
@@ -587,5 +634,6 @@ export const mountData = (root: HTMLElement): (() => void) => {
     root.removeEventListener('input', onInput);
     root.removeEventListener('change', onChange);
     document.removeEventListener('keydown', onKey);
+    window.removeEventListener('resize', onResize);
   };
 };

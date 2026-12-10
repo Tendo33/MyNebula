@@ -5,8 +5,9 @@ import { buildWeightedAdjacency, findShortestPath, pathEdgeSet } from './graph/p
 import { monthsFromTimeRange, readGraphLink, sharedViewParams, timeRangeFromMonths, writeGraphLink } from './graph/route';
 import { buildOverviewLinks, canvasTheme, classifyLink, convexHull, hexAlpha, nodeColor, nodeRadius, upgradeClusterColor, CLUSTER_PALETTE, COLORS, type FocusContext } from './graph/style';
 import { filterRepos, nextSort, pageContaining, readLanguages, readLists, readMonth, readPage, readPageSize, readSort, clusterFacetCounts, sortRepos, starMonth, writeLists } from './pages/dataQuery';
-import { highlightMatch, repoNameMarkup, reposToCsv, reposToMarkdown } from './format';
+import { formatInlineCode, highlightMatch, repoNameMarkup, reposToCsv, reposToMarkdown, stripInlineCode } from './format';
 import { loadErrorDetail } from './loadError';
+import { boundarySelectIndex, computeSelectPlacement, matchSelectTypeahead, renderSelect, stepSelectIndex, type SelectOption } from './select';
 import { buildLanguageFacets, buildTagFacets, detailTopicLabels, extractHighlightTerms, isOperatorOnlyQuery, matchesRepoSearch, normalizeTag, paletteTarget, parseStarsThreshold, rankRepoMatch } from './search';
 import type { GraphNode } from './types';
 
@@ -361,6 +362,8 @@ describe('data page query', () => {
     expect(highlightMatch('fast rag engine', 'lang:rust rag -slow').value).toBe('fast <mark class="hl">rag</mark> engine');
     expect(repoNameMarkup('<owner>', 'repo').value).toBe('<span class="repo-owner">&lt;owner&gt;/</span><span class="repo-name">repo</span>');
     expect(repoNameMarkup('vercel', 'next.js', 'next').value).toBe('<span class="repo-owner">vercel/</span><span class="repo-name"><mark class="hl">next</mark>.js</span>');
+    expect(formatInlineCode('Run `mem0 init --agent` for <img onerror=1>').value).toBe('Run <code class="inline-code">mem0 init --agent</code> for &lt;img onerror=1&gt;');
+    expect(stripInlineCode('Run `npx designlang` now')).toBe('Run npx designlang now');
   });
 
   it('exports grouped Awesome-list Markdown safely', () => {
@@ -387,5 +390,70 @@ describe('data page query', () => {
     );
     expect(csv).toContain("\"'=HYPERLINK(\"\"http://evil\"\")\"");
     expect(csv).toContain("'+1+2");
+  });
+});
+
+describe('custom select', () => {
+  const opts: SelectOption[] = [
+    { value: '', label: 'All languages' },
+    { value: 'multi', label: '2 languages', disabled: true },
+    { value: 'TypeScript', label: 'TypeScript', count: 120 },
+    { value: 'Python', label: 'Python', count: 85 },
+    { value: 'Perl', label: 'Perl', count: 12 },
+  ];
+
+  it('steps through enabled options, skips disabled entries, and finds boundaries', () => {
+    expect(boundarySelectIndex(opts, 'first')).toBe(0);
+    expect(boundarySelectIndex(opts, 'last')).toBe(4);
+    expect(stepSelectIndex(opts, 0, 1)).toBe(2);
+    expect(stepSelectIndex(opts, 2, -1)).toBe(0);
+    expect(stepSelectIndex(opts, 4, 1)).toBe(4);
+    expect(stepSelectIndex(opts, 0, -1)).toBe(0);
+  });
+
+  it('matches typeahead prefixes and cycles repeated single characters', () => {
+    expect(matchSelectTypeahead(opts, 'p', 0)).toBe(3);
+    expect(matchSelectTypeahead(opts, 'pp', 3)).toBe(4);
+    expect(matchSelectTypeahead(opts, 'pe', 3)).toBe(4);
+    expect(matchSelectTypeahead(opts, '2', 0)).toBe(-1);
+  });
+
+  it('flips upward near the bottom edge and clamps horizontally within viewport', () => {
+    const bottomMenu = computeSelectPlacement(
+      { top: 48, bottom: 80, left: 24, right: 160, width: 136 },
+      { width: 180, height: 220 },
+      { width: 1280, height: 800 },
+    );
+    expect(bottomMenu).toMatchObject({ side: 'bottom', align: 'start', left: 24, top: 84 });
+
+    const flippedUp = computeSelectPlacement(
+      { top: 740, bottom: 768, left: 20, right: 84, width: 64 },
+      { width: 96, height: 120 },
+      { width: 1280, height: 800 },
+    );
+    expect(flippedUp).toMatchObject({ side: 'top', align: 'start', left: 20, bottom: 64 });
+
+    const rightClamped = computeSelectPlacement(
+      { top: 60, bottom: 86, left: 320, right: 382, width: 62 },
+      { width: 140, height: 110 },
+      { width: 390, height: 844 },
+    );
+    expect(rightClamped).toMatchObject({ side: 'bottom', align: 'end', left: 242 });
+  });
+
+  it('renders accessible combobox markup with escaped option metadata', () => {
+    const markup = renderSelect({
+      value: 'TypeScript',
+      ariaLabel: 'Language',
+      className: 'data-select is-active',
+      options: [
+        { value: '', label: 'All' },
+        { value: 'TypeScript', label: 'TypeScript <5>', count: 12 },
+      ],
+    }).value;
+    expect(markup).toContain('role="combobox"');
+    expect(markup).toContain('aria-haspopup="listbox"');
+    expect(markup).toContain('aria-expanded="false"');
+    expect(markup).toContain('TypeScript &lt;5&gt;');
   });
 });

@@ -1,7 +1,7 @@
 import { avatarUrl, html, type Raw } from '../html';
 import { t } from '../i18n';
 import { icon } from '../icons';
-import { arrowListNav, avatarMarkup, compactCount, formatDate, formatRelativeAge } from '../pages/common';
+import { arrowListNav, avatarMarkup, compactCount, formatDate, formatInlineCode, formatRelativeAge, stripInlineCode } from '../pages/common';
 import { href } from '../router';
 import { detailTopicLabels } from '../search';
 import { store } from '../store';
@@ -126,7 +126,7 @@ const relatedItem = ({ repo, reason }: RelatedEntry): Raw =>
     ${repoAvatar(repo, 'sm')}
     <span class="related-body">
       <span class="related-title"><span class="truncate strong">${repo.name}</span>${repo.language ? html`<span class="dim small">${repo.language}</span>` : ''}</span>
-      <span class="muted small clamp-1">${repo.description || repo.ai_summary || t('common.no_description')}</span>
+      <span class="muted small clamp-1">${stripInlineCode(repo.description || repo.ai_summary || t('common.no_description'))}</span>
       ${reason ? html`<span class="dim small truncate">${reason}</span>` : ''}
     </span>
     <span class="related-stars dim small tabular">${compactCount(repo.stargazers_count)}</span>
@@ -134,6 +134,7 @@ const relatedItem = ({ repo, reason }: RelatedEntry): Raw =>
 
 export interface DetailsState {
   relatedTab: RelatedTab;
+  summaryExpanded?: boolean;
   graphLink?: boolean;
   pathAction?: boolean;
   pathActive?: boolean;
@@ -152,7 +153,6 @@ export const renderDetails = (node: GraphNode, state: DetailsState): Raw => {
   const topics = detailTopicLabels(node.topics ?? [], node.ai_tags ?? []);
   const selectedTopic = state.topic?.trim().toLowerCase() ?? '';
   const summary = (node.ai_summary || node.description || '').trim();
-  const hasBothDesc = Boolean(node.ai_summary?.trim() && node.description?.trim() && node.ai_summary.trim().toLowerCase() !== node.description.trim().toLowerCase());
   const related = relatedFor(node);
   const current = related[state.relatedTab];
   const emptyKey = state.relatedTab === 'similar' ? 'repoDetails.noSimilar' : state.relatedTab === 'sameTags' ? 'repoDetails.noSameTags' : 'repoDetails.noSameLang';
@@ -207,8 +207,12 @@ export const renderDetails = (node: GraphNode, state: DetailsState): Raw => {
           : ''}
         ${node.last_commit_time ? html`<div><dt>${t('repoDetails.updated')}</dt><dd class="tabular"><span class="nowrap"><time datetime="${node.last_commit_time}">${formatDate(node.last_commit_time)}</time>${updatedAge ? html` <span class="dim small">(${updatedAge})</span>` : ''}</span></dd></div>` : ''}
       </dl>
-      <p class="details-summary">${summary || t('repoDetails.no_ai_summary')}</p>
-      ${hasBothDesc ? html`<p class="details-orig-desc dim small" title="${t('repoDetails.github_desc')}">${node.description}</p>` : ''}
+      <div class="details-summary-block">
+        <p class="details-summary ${state.summaryExpanded ? '' : 'is-clamped'}" id="details-summary-text">${summary ? formatInlineCode(summary) : t('repoDetails.no_ai_summary')}</p>
+        ${summary
+          ? html`<button type="button" class="details-summary-toggle" data-act="toggle-summary" aria-expanded="${Boolean(state.summaryExpanded)}" aria-controls="details-summary-text" ${state.summaryExpanded ? '' : html`hidden`}><span>${t(state.summaryExpanded ? 'repoDetails.show_less' : 'repoDetails.show_more')}</span>${icon('chevronDown')}</button>`
+          : ''}
+      </div>
       ${topics.length
         ? html`<div class="badges">${topics.map(({ label, filterable }) =>
             state.topic !== undefined && filterable
@@ -246,7 +250,7 @@ export const renderHoverCard = (node: GraphNode): Raw => {
       <strong class="truncate">${node.full_name}</strong>
       <span class="stars muted small tabular nowrap">${icon('star')}${node.stargazers_count.toLocaleString()}</span>
     </div>
-    ${node.description || node.ai_summary ? html`<p class="muted small clamp-3">${node.description || node.ai_summary}</p>` : ''}
+    ${node.description || node.ai_summary ? html`<p class="muted small clamp-3">${formatInlineCode(node.description || node.ai_summary || '')}</p>` : ''}
     ${node.language || cluster || node.archived
       ? html`<div class="hover-card-meta dim small">
           ${cluster ? html`<span class="hover-card-cluster"><span class="dot" style="--dot:${cluster.color}"></span><span class="truncate">${cluster.name}</span></span>` : ''}
@@ -255,4 +259,30 @@ export const renderHoverCard = (node: GraphNode): Raw => {
         </div>`
       : ''}
   </div>`;
+};
+
+export const syncDetailsSummary = (region: ParentNode | null): void => {
+  if (!region) return;
+  const text = region.querySelector<HTMLElement>('.details-summary');
+  const btn = region.querySelector<HTMLButtonElement>('[data-act="toggle-summary"]');
+  if (!text || !btn) return;
+  if (btn.getAttribute('aria-expanded') === 'true') {
+    btn.hidden = false;
+    return;
+  }
+  btn.hidden = text.scrollHeight <= text.clientHeight + 2;
+};
+
+export const toggleDetailsSummary = (region: ParentNode | null, state: DetailsState): void => {
+  if (!region) return;
+  const text = region.querySelector<HTMLElement>('.details-summary');
+  const btn = region.querySelector<HTMLButtonElement>('[data-act="toggle-summary"]');
+  const label = btn?.querySelector('span');
+  if (!text || !btn || !label) return;
+  const expanded = !state.summaryExpanded;
+  state.summaryExpanded = expanded;
+  text.classList.toggle('is-clamped', !expanded);
+  btn.setAttribute('aria-expanded', String(expanded));
+  label.textContent = t(expanded ? 'repoDetails.show_less' : 'repoDetails.show_more');
+  if (!expanded) syncDetailsSummary(region);
 };

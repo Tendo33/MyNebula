@@ -1,6 +1,6 @@
 import { facetNodes, hasActiveFilters, timelineFacets } from '../filters';
 import { GraphCanvas } from '../graph/canvas';
-import { focusRelatedItem, focusRelatedTab, moveRelatedItem, moveRelatedTab, renderDetails, renderHoverCard, type DetailsState } from '../graph/details';
+import { focusRelatedItem, focusRelatedTab, moveRelatedItem, moveRelatedTab, renderDetails, renderHoverCard, syncDetailsSummary, toggleDetailsSummary, type DetailsState } from '../graph/details';
 import { findShortestPath, pathEdgeSet, type SemanticPath } from '../graph/path';
 import { monthsFromTimeRange, readGraphLink, sharedViewParams, timeRangeFromMonths, writeGraphLink } from '../graph/route';
 import { attachTimelineBrush, renderTimeline } from '../graph/timeline';
@@ -9,6 +9,7 @@ import { t } from '../i18n';
 import { icon } from '../icons';
 import { shortcutLabel } from '../palette';
 import { currentRoute, href, navigate, onRoute, type Route } from '../router';
+import { renderSelect } from '../select';
 import { site } from '../site';
 import { store } from '../store';
 import { UNCATEGORIZED_LIST_ID } from '../types';
@@ -25,6 +26,7 @@ import {
   preserveFocus,
   reducedMotion,
   repoNameMarkup,
+  stripInlineCode,
 } from './common';
 
 const applyRoute = (route: Route): [number, number] | null => {
@@ -484,11 +486,17 @@ export const mountGraph = (root: HTMLElement): (() => void) => {
           <div class="node-list-head">
             <h2>${t('graph.repository_list')} <span class="muted tabular">${nodes.length}</span></h2>
             <div class="node-list-actions">
-              <select class="select select-xs" data-list-sort aria-label="${t('graph.list_sort')}">
-                <option value="starred" ${listSort === 'starred' ? 'selected' : ''}>${t('data.starred_date')}</option>
-                <option value="stars" ${listSort === 'stars' ? 'selected' : ''}>${t('data.stars')}</option>
-                <option value="name" ${listSort === 'name' ? 'selected' : ''}>${t('data.repository')}</option>
-              </select>
+              ${renderSelect({
+                attrs: html`data-list-sort`,
+                className: 'select-xs',
+                ariaLabel: t('graph.list_sort'),
+                value: listSort,
+                options: [
+                  { value: 'starred', label: t('data.starred_date') },
+                  { value: 'stars', label: t('data.stars') },
+                  { value: 'name', label: t('data.repository') },
+                ],
+              })}
               <button class="btn btn-ghost btn-icon btn-sm" data-act="hide-list" aria-label="${t('common.close')}">${icon('x')}</button>
             </div>
           </div>
@@ -503,7 +511,7 @@ export const mountGraph = (root: HTMLElement): (() => void) => {
                       ${cluster ? html`<span class="dot" style="--dot:${cluster.color}" title="${cluster.name}"></span>` : ''}
                       <span class="dim small tabular node-list-stars">${compactCount(n.stargazers_count)}</span>
                     </span>
-                    <span class="truncate muted small node-list-desc">${n.ai_summary || n.description || t('common.no_description')}</span>
+                    <span class="truncate muted small node-list-desc">${stripInlineCode(n.ai_summary || n.description || t('common.no_description'))}</span>
                   </button></li>`;
                 })
               : html`<li class="node-list-empty muted small">${t('graph.list_empty')}</li>`}
@@ -543,6 +551,7 @@ export const mountGraph = (root: HTMLElement): (() => void) => {
       return;
     }
     const sameRepo = renderedDetailsId === node.id;
+    if (!sameRepo) details.summaryExpanded = false;
     const prevScroll = sameRepo ? (region.querySelector<HTMLElement>('.details-body')?.scrollTop ?? 0) : 0;
     renderedDetailsId = node.id;
     region.inert = false;
@@ -559,6 +568,7 @@ export const mountGraph = (root: HTMLElement): (() => void) => {
       lists: store.filters.lists,
       clusters: store.filters.clusters,
     }).value;
+    syncDetailsSummary(region);
     if (sameRepo && prevScroll > 0) {
       const body = region.querySelector<HTMLElement>('.details-body');
       if (body) body.scrollTop = prevScroll;
@@ -785,6 +795,7 @@ export const mountGraph = (root: HTMLElement): (() => void) => {
         navigate('/data', params);
       },
       'close-details': () => store.select(null),
+      'toggle-summary': () => toggleDetailsSummary(el('[data-region="details"]'), details),
       'related-tab': (btn) => {
         details.relatedTab = btn.dataset.tab as DetailsState['relatedTab'];
         renderDetailsRegion();
@@ -873,7 +884,7 @@ export const mountGraph = (root: HTMLElement): (() => void) => {
     searchTimer = window.setTimeout(() => store.setFilters({ query: target.value }), 150);
   };
   const onChange = (e: Event) => {
-    const target = e.target as HTMLSelectElement;
+    const target = e.target as HTMLButtonElement | HTMLSelectElement;
     if (!target.matches('[data-list-sort]')) return;
     listSort = target.value as typeof listSort;
     renderList();
@@ -903,15 +914,22 @@ export const mountGraph = (root: HTMLElement): (() => void) => {
     canvas?.setExternalNodeHover(null);
   };
 
+  const onResize = () => {
+    syncCanvasInset();
+    syncDetailsSummary(root.querySelector('[data-region="details"]'));
+  };
+
   root.addEventListener('input', onInput);
   root.addEventListener('change', onChange);
   root.addEventListener('mouseover', onRailOver);
   root.addEventListener('mouseleave', onRailLeave);
+  window.addEventListener('resize', onResize, { passive: true });
   cleanups.push(
     () => root.removeEventListener('input', onInput),
     () => root.removeEventListener('change', onChange),
     () => root.removeEventListener('mouseover', onRailOver),
     () => root.removeEventListener('mouseleave', onRailLeave),
+    () => window.removeEventListener('resize', onResize),
     attachTimelineBrush(
       root,
       () => store.data?.timeline ?? [],

@@ -9,6 +9,7 @@ import { mountGraph } from './pages/graph';
 import { mountSettings } from './pages/settings';
 import { initPalette, openPalette, shortcutLabel } from './palette';
 import { currentRoute, href, onLocation, onRoute, type Route } from './router';
+import { closeSelect, initSelect } from './select';
 import { site, siteAsset } from './site';
 import { store } from './store';
 import { initTheme } from './theme';
@@ -117,9 +118,13 @@ const mountPage = (route: Route, force = false) => {
 };
 
 initTheme();
+initSelect();
 initPalette();
 onAction(app, 'click', {
-  palette: () => openPalette(),
+  palette: () => {
+    closeSelect();
+    openPalette();
+  },
   skip: (_, event) => {
     event.preventDefault();
     qs(app, '#main-content').focus();
@@ -128,6 +133,12 @@ onAction(app, 'click', {
 window.addEventListener('resize', () => positionIndicator(true), { passive: true });
 mountPage(currentRoute());
 onRoute((route) => mountPage(route));
-onLocation(syncTabs);
-onLangChange(() => mountPage(currentRoute(), true));
+onLocation((route) => {
+  closeSelect();
+  syncTabs(route);
+});
+onLangChange(() => {
+  closeSelect();
+  mountPage(currentRoute(), true);
+});
 void store.load();
