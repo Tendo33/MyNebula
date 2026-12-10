@@ -859,6 +859,10 @@ export const writeSite = (state: State, analysis: Analysis, outputDir: string) =
     topics: r.topics ?? null,
     starred_at: r.starred_at ?? null,
     last_commit_time: r.last_commit_time ?? null,
+    ...(r.archived ? { archived: true } : {}),
+    ...(r.homepage ? { homepage: r.homepage } : {}),
+    ...(r.license ? { license: r.license } : {}),
+    ...(r.fork ? { fork: true } : {}),
     cluster_id: clusterOf.get(r.id) ?? null,
     star_list_ids: r.star_list_ids.length ? r.star_list_ids : starLists.length ? [UNCATEGORIZED_LIST_ID] : [],
   }));

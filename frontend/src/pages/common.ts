@@ -2,7 +2,7 @@ import { html, type Raw } from '../html';
 import { getLang, t } from '../i18n';
 import { icon } from '../icons';
 import { loadErrorDetail } from '../loadError';
-export { highlightMatch, repoNameMarkup, reposToCsv } from '../format';
+export { highlightMatch, repoNameMarkup, reposToCsv, reposToMarkdown } from '../format';
 
 export const loadingState = (): Raw =>
   html`<div class="center-state loading-delay" role="status"><span class="spinner"></span><span class="muted">${t('common.loading')}</span></div>`;
@@ -32,6 +32,24 @@ export const formatDate = (value: string | null | undefined): string => {
   return new Date(value).toLocaleDateString(getLang(), { year: 'numeric', month: zh ? '2-digit' : 'short', day: zh ? '2-digit' : 'numeric' });
 };
 
+/** Compact relative age for timestamps (e.g. "3d ago", "2mo ago", "2y ago" / "3天前", "2个月前"). */
+export const formatRelativeAge = (value: string | null | undefined, nowMs = Date.now()): string => {
+  if (!value) return '';
+  const ts = Date.parse(value);
+  if (!Number.isFinite(ts)) return '';
+  const diffDays = Math.floor((nowMs - ts) / 86_400_000);
+  if (diffDays < 0) return '';
+  const zh = getLang() === 'zh';
+  if (diffDays === 0) return zh ? '今天' : 'today';
+  if (diffDays < 30) return zh ? `${diffDays}天前` : `${diffDays}d ago`;
+  if (diffDays < 365) {
+    const months = Math.min(11, Math.floor(diffDays / 30));
+    return zh ? `${months}个月前` : `${months}mo ago`;
+  }
+  const years = Math.floor(diffDays / 365);
+  return zh ? `${years}年前` : `${years}y ago`;
+};
+
 export const compactCount = (n: number): string => (n >= 1000 ? `${(n / 1000).toFixed(1)}k` : String(n));
 
 export const avatarMarkup = (owner: string, url?: string | null, cls = 'avatar'): Raw =>
@@ -39,8 +57,9 @@ export const avatarMarkup = (owner: string, url?: string | null, cls = 'avatar')
     ? html`<img class="${cls}" src="${url}" alt="" loading="lazy" />`
     : html`<span class="${cls} ${cls}-fallback" aria-hidden="true">${(owner[0] ?? '?').toUpperCase()}</span>`;
 
-export const downloadFile = (filename: string, content: string, mime: string): void => {
-  const url = URL.createObjectURL(new Blob([content], { type: mime }));
+export const downloadFile = (filename: string, content: string | Blob, mime: string): void => {
+  const blob = content instanceof Blob ? content : new Blob([content], { type: mime });
+  const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
   a.download = filename;

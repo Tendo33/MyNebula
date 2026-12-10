@@ -7,7 +7,7 @@ import { currentRoute, navigate, onRoute } from '../router';
 import { site } from '../site';
 import { store } from '../store';
 import { UNCATEGORIZED_LIST_ID, type ClusterInfo, type GraphNode } from '../types';
-import { arrowListNav, avatarMarkup, compactCount, copyWithFeedback, downloadFile, errorState, formatDate, loadingState, preserveFocus, reducedMotion, repoNameMarkup, reposToCsv } from './common';
+import { arrowListNav, avatarMarkup, compactCount, copyWithFeedback, downloadFile, errorState, formatDate, highlightMatch, loadingState, preserveFocus, reducedMotion, repoNameMarkup, reposToCsv, reposToMarkdown } from './common';
 import {
   DATA_PAGE_SIZES,
   filterRepos,
@@ -69,6 +69,7 @@ export const mountData = (root: HTMLElement): (() => void) => {
     topic: route.params.get('topic'),
   };
   let selectedId = parseNode(route.params);
+  let renderedDetailsId: number | null = null;
   let detailsClearTimer = 0;
   const details: DetailsState = { relatedTab: 'similar', graphLink: true };
   const el = (selector: string) => qs<HTMLElement>(root, selector);
@@ -159,6 +160,7 @@ export const mountData = (root: HTMLElement): (() => void) => {
     root.querySelector('.data-page')?.classList.toggle('has-details', Boolean(node));
     syncTitle();
     if (!node) {
+      renderedDetailsId = null;
       region.inert = true;
       if (focusInside) {
         (root.querySelector<HTMLElement>('[data-row].is-selected .repo-link') ?? root.querySelector<HTMLElement>('[data-search]'))?.focus({ preventScroll: true });
@@ -169,11 +171,18 @@ export const mountData = (root: HTMLElement): (() => void) => {
       }, 240);
       return;
     }
+    const sameRepo = renderedDetailsId === node.id;
+    const prevScroll = sameRepo ? (region.querySelector<HTMLElement>('.details-body')?.scrollTop ?? 0) : 0;
+    renderedDetailsId = node.id;
     region.inert = false;
     const { ids } = queryResults();
     const idx = ids.indexOf(node.id);
     const nav = idx >= 0 && ids.length > 1 ? { hasPrev: idx > 0, hasNext: idx < ids.length - 1 } : undefined;
-    region.innerHTML = renderDetails(node, { ...details, topic: q.topic, month: q.month, nav, languages: q.languages, lists: q.lists, clusters: q.clusters }).value;
+    region.innerHTML = renderDetails(node, { ...details, skipSwapAnim: sameRepo, topic: q.topic, month: q.month, nav, languages: q.languages, lists: q.lists, clusters: q.clusters }).value;
+    if (sameRepo && prevScroll > 0) {
+      const body = region.querySelector<HTMLElement>('.details-body');
+      if (body) body.scrollTop = prevScroll;
+    }
   };
 
   const stepSelectedRepo = (delta: -1 | 1) => {
@@ -239,7 +248,9 @@ export const mountData = (root: HTMLElement): (() => void) => {
       el('[data-region="count"]').innerHTML = html`${all.length ? html`<span>${t('data.shown_of_total', { shown: filtered.length, total: all.length })}</span>` : ''}
         ${filtered.length ? html`<span class="stars dim small hide-sm">${icon('star')}${starsStr}</span>` : ''}
         ${activeFilters() ? html`<button class="link-btn" data-act="clear">${t('common.clear_filters')}</button>` : ''}
-        ${filtered.length ? html`<button class="btn btn-outline btn-sm data-export-btn" data-act="export-csv" title="${t('common.export_csv')}">${icon('download')}<span class="hide-sm">${t('common.export_csv')}</span></button>` : ''}`.value;
+        ${filtered.length
+          ? html`<span class="data-export-group"><button class="btn btn-outline btn-sm data-export-btn" data-act="export-csv" title="${t('common.export_csv')}">${icon('download')}<span class="hide-sm">CSV</span></button><button class="btn btn-outline btn-sm data-export-btn" data-act="export-md" title="${t('common.export_md')}">${icon('fileText')}<span class="hide-sm">MD</span></button></span>`
+          : ''}`.value;
 
       const starLists = store.data?.star_lists ?? [];
       const listMap = new Map(starLists.map((l) => [l.id, l]));
@@ -270,7 +281,7 @@ export const mountData = (root: HTMLElement): (() => void) => {
         ${activeFilters() ? html`<button class="btn btn-outline" data-act="clear">${t('common.clear_filters')}</button>` : html`<p class="muted">${t('data.empty_hint')}</p><a class="btn btn-primary" href="#/settings">${t('common.sync_now')}</a>`}
       </div>`;
       const repoBtn = (r: GraphNode) =>
-        html`<button class="repo-link" data-act="select" data-id="${r.id}" aria-controls="data-details">${avatarMarkup(r.owner, avatarUrl(r.owner_avatar_url, 40), 'avatar avatar-xs')}<span class="truncate">${repoNameMarkup(r.owner, r.name)}</span></button>`;
+        html`<button class="repo-link" data-act="select" data-id="${r.id}" aria-controls="data-details">${avatarMarkup(r.owner, avatarUrl(r.owner_avatar_url, 40), 'avatar avatar-xs')}<span class="truncate">${repoNameMarkup(r.owner, r.name, q.query)}</span>${r.archived ? html`<span class="badge badge-archived">${t('repoDetails.archived')}</span>` : ''}</button>`;
 
       el('[data-region="table"]').innerHTML = html`
         <div class="table-scroll desktop-only">
@@ -284,29 +295,35 @@ export const mountData = (root: HTMLElement): (() => void) => {
               ${sortHeader(t('data.starred_date'), 'starred_at', 'num col-date')}
               ${sortHeader(t('data.last_commit'), 'last_commit_time', 'num col-date col-opt')}
             </tr></thead>
-            <tbody>${rows.map((r) => html`<tr data-row="${r.id}" class="${r.id === selectedId ? 'is-selected' : ''}">
-              <td><div class="repo-cell">${repoBtn(r)}<a class="repo-ext-link" href="${r.html_url}" target="_blank" rel="noopener noreferrer" title="${t('graph.open_github')}" aria-label="${t('graph.open_github')}: ${r.full_name}">${icon('external')}</a></div></td>
-              <td><p class="clamp-2 muted" title="${r.ai_summary || r.description || ''}">${r.ai_summary || r.description || '—'}</p></td>
-              <td class="muted truncate col-opt">${languageButton(r.language, q.languages.has(r.language ?? ''))}</td>
-              <td class="num tabular">${r.stargazers_count.toLocaleString()}</td>
-              <td>${clusterTag(r.cluster_id != null ? clusterMap.get(r.cluster_id) : undefined, r.cluster_id != null && q.clusters.has(r.cluster_id))}</td>
-              <td class="num muted tabular">${monthButton(r.starred_at, q.month)}</td>
-              <td class="num muted tabular col-opt">${formatDate(r.last_commit_time)}</td>
-            </tr>`)}</tbody>
+            <tbody>${rows.map((r) => {
+              const summaryText = r.ai_summary || r.description || '';
+              return html`<tr data-row="${r.id}" class="${r.id === selectedId ? 'is-selected' : ''}">
+                <td><div class="repo-cell">${repoBtn(r)}<a class="repo-ext-link" href="${r.html_url}" target="_blank" rel="noopener noreferrer" title="${t('graph.open_github')}" aria-label="${t('graph.open_github')}: ${r.full_name}">${icon('external')}</a></div></td>
+                <td><p class="clamp-2 muted" title="${summaryText}">${summaryText ? highlightMatch(summaryText, q.query) : '—'}</p></td>
+                <td class="muted truncate col-opt">${languageButton(r.language, q.languages.has(r.language ?? ''))}</td>
+                <td class="num tabular">${r.stargazers_count.toLocaleString()}</td>
+                <td>${clusterTag(r.cluster_id != null ? clusterMap.get(r.cluster_id) : undefined, r.cluster_id != null && q.clusters.has(r.cluster_id))}</td>
+                <td class="num muted tabular">${monthButton(r.starred_at, q.month)}</td>
+                <td class="num muted tabular col-opt">${formatDate(r.last_commit_time)}</td>
+              </tr>`;
+            })}</tbody>
           </table>
           ${rows.length ? '' : empty}
         </div>
         <ul class="repo-list mobile-only">
-          ${rows.map((r) => html`<li data-row="${r.id}" class="${r.id === selectedId ? 'is-selected' : ''}">
-            ${repoBtn(r)}
-            <p class="clamp-2 muted small">${r.ai_summary || r.description || t('data.no_summary')}</p>
-            <div class="repo-meta small muted">
-              <span class="stars tabular">${icon('star')}${r.stargazers_count.toLocaleString()}</span>
-              ${languageButton(r.language, q.languages.has(r.language ?? ''))}
-              ${clusterTag(r.cluster_id != null ? clusterMap.get(r.cluster_id) : undefined, r.cluster_id != null && q.clusters.has(r.cluster_id))}
-              ${monthButton(r.starred_at, q.month)}
-            </div>
-          </li>`)}
+          ${rows.map((r) => {
+            const summaryText = r.ai_summary || r.description || '';
+            return html`<li data-row="${r.id}" class="${r.id === selectedId ? 'is-selected' : ''}">
+              ${repoBtn(r)}
+              <p class="clamp-2 muted small">${summaryText ? highlightMatch(summaryText, q.query) : t('data.no_summary')}</p>
+              <div class="repo-meta small muted">
+                <span class="stars tabular">${icon('star')}${r.stargazers_count.toLocaleString()}</span>
+                ${languageButton(r.language, q.languages.has(r.language ?? ''))}
+                ${clusterTag(r.cluster_id != null ? clusterMap.get(r.cluster_id) : undefined, r.cluster_id != null && q.clusters.has(r.cluster_id))}
+                ${monthButton(r.starred_at, q.month)}
+              </div>
+            </li>`;
+          })}
           ${rows.length ? '' : html`<li>${empty}</li>`}
         </ul>`.value;
 
@@ -469,6 +486,10 @@ export const mountData = (root: HTMLElement): (() => void) => {
         const { rows } = queryResults();
         if (rows.length) downloadFile(`mynebula-stars-${new Date().toISOString().slice(0, 10)}.csv`, reposToCsv(rows, store.data?.clusters ?? []), 'text/csv;charset=utf-8');
       },
+      'export-md': () => {
+        const { rows } = queryResults();
+        if (rows.length) downloadFile(`mynebula-stars-${new Date().toISOString().slice(0, 10)}.md`, reposToMarkdown(rows, store.data?.clusters ?? [], site.name), 'text/markdown;charset=utf-8');
+      },
       clear: () => {
         Object.assign(q, { query: '', clusters: new Set(), languages: new Set(), lists: new Set(), month: null, topic: null });
         (el('[data-search]') as HTMLInputElement).value = '';
@@ -544,6 +565,17 @@ export const mountData = (root: HTMLElement): (() => void) => {
     if (e.key === 'Escape' && selectedId != null && !document.querySelector('.palette')) select(null);
   };
 
+  const onRowClick = (e: MouseEvent) => {
+    const target = e.target as HTMLElement;
+    if (target.closest('a, button, input, select, [data-act]')) return;
+    if (window.getSelection()?.toString()) return;
+    const row = target.closest<HTMLElement>('tr[data-row], .repo-list li[data-row]');
+    if (!row || !root.contains(row)) return;
+    const id = Number(row.dataset.row);
+    if (Number.isFinite(id)) select(id);
+  };
+
+  root.addEventListener('click', onRowClick);
   root.addEventListener('input', onInput);
   root.addEventListener('change', onChange);
   document.addEventListener('keydown', onKey);
@@ -551,6 +583,7 @@ export const mountData = (root: HTMLElement): (() => void) => {
     window.clearTimeout(searchTimer);
     window.clearTimeout(detailsClearTimer);
     cleanups.forEach((fn) => fn());
+    root.removeEventListener('click', onRowClick);
     root.removeEventListener('input', onInput);
     root.removeEventListener('change', onChange);
     document.removeEventListener('keydown', onKey);

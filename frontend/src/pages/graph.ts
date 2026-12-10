@@ -1,13 +1,14 @@
 import { facetNodes, hasActiveFilters, timelineFacets } from '../filters';
 import { GraphCanvas } from '../graph/canvas';
 import { focusRelatedItem, focusRelatedTab, moveRelatedItem, moveRelatedTab, renderDetails, renderHoverCard, type DetailsState } from '../graph/details';
+import { findShortestPath, pathEdgeSet, type SemanticPath } from '../graph/path';
 import { monthsFromTimeRange, readGraphLink, sharedViewParams, timeRangeFromMonths, writeGraphLink } from '../graph/route';
 import { attachTimelineBrush, renderTimeline } from '../graph/timeline';
 import { avatarUrl, html, onAction, qs } from '../html';
 import { t } from '../i18n';
 import { icon } from '../icons';
 import { shortcutLabel } from '../palette';
-import { currentRoute, navigate, onRoute, type Route } from '../router';
+import { currentRoute, href, navigate, onRoute, type Route } from '../router';
 import { site } from '../site';
 import { store } from '../store';
 import { UNCATEGORIZED_LIST_ID } from '../types';
@@ -16,6 +17,7 @@ import {
   avatarMarkup,
   compactCount,
   copyWithFeedback,
+  downloadFile,
   emptyState,
   errorState,
   exitThenRemove,
@@ -25,9 +27,9 @@ import {
   repoNameMarkup,
 } from './common';
 
-const applyRoute = (route: Route) => {
+const applyRoute = (route: Route): [number, number] | null => {
   const data = store.data;
-  if (!data) return;
+  if (!data) return null;
   const link = readGraphLink(route.params);
   const knownLists = new Set(data.star_lists.map((l) => l.id));
   const knownLangs = new Set(data.nodes.flatMap((n) => (n.language ? [n.language] : [])));
@@ -39,9 +41,10 @@ const applyRoute = (route: Route) => {
     timeRange: timeRangeFromMonths(data.timeline, link.from, link.to),
   });
   store.select(link.nodeId != null && store.nodeById.has(link.nodeId) ? link.nodeId : null);
+  return link.path && store.nodeById.has(link.path[0]) && store.nodeById.has(link.path[1]) ? link.path : null;
 };
 
-const writeRoute = () => {
+const writeRoute = (pathPair: [number, number] | null = null) => {
   const { filters } = store;
   const months = monthsFromTimeRange(store.data?.timeline ?? [], filters.timeRange);
   navigate(
@@ -54,6 +57,7 @@ const writeRoute = () => {
       query: filters.query,
       from: months.from,
       to: months.to,
+      path: pathPair,
     }),
     true,
   );
@@ -73,9 +77,14 @@ export const mountGraph = (root: HTMLElement): (() => void) => {
   let showShortcuts = false;
   let listSort: 'starred' | 'stars' | 'name' = 'starred';
   let listKey = '';
+  let renderedDetailsId: number | null = null;
+  let applyingRoute = false;
+  let pathPickFrom: number | null = null;
+  let pathPair: [number, number] | null = null;
+  let activePath: SemanticPath | null = null;
   const collapsedSections = new Set<string>();
   const expandedLists = new Set<string>();
-  const details: DetailsState = { relatedTab: 'similar' };
+  const details: DetailsState = { relatedTab: 'similar', pathAction: true };
   const cleanups: (() => void)[] = [];
   const el = (selector: string) => qs<HTMLElement>(root, selector);
 
@@ -127,6 +136,39 @@ export const mountGraph = (root: HTMLElement): (() => void) => {
     if (chosen) store.select(chosen.id);
   };
 
+  const applyPathPair = (pair: [number, number] | null, focus = false) => {
+    pathPickFrom = null;
+    pathPair = pair;
+    activePath = pair ? findShortestPath(store.weightedAdjacency, pair[0], pair[1]) : null;
+    renderPathBar();
+    updateCanvas();
+    renderDetailsRegion();
+    if (focus && activePath && activePath.nodes.length > 1) canvas?.fitNodes(activePath.nodes);
+  };
+
+  const clearPath = (sync = true) => {
+    if (pathPickFrom == null && pathPair == null && !activePath) return;
+    pathPickFrom = null;
+    pathPair = null;
+    activePath = null;
+    renderPathBar();
+    updateCanvas();
+    renderDetailsRegion();
+    if (sync) writeRoute(null);
+  };
+
+  const handleNodePick = (id: number | null) => {
+    if (pathPickFrom != null) {
+      if (id == null || id === pathPickFrom) return;
+      const from = pathPickFrom;
+      applyPathPair([from, id], true);
+      store.select(id);
+      writeRoute(pathPair);
+      return;
+    }
+    store.select(id);
+  };
+
   const renderFrame = () => {
     canvas?.destroy();
     canvas = null;
@@ -153,10 +195,12 @@ export const mountGraph = (root: HTMLElement): (() => void) => {
             title="${t('graph.toggle_filters')}" aria-controls="graph-filters" aria-expanded="${filtersOpen}" aria-label="${t('graph.toggle_filters')}">${icon('panel')}<span class="filter-badge tabular" data-region="filter-badge" hidden></span></button>
           <div class="stage-top-stack">
             <div class="stage-active-filters" data-region="active-filters"></div>
+            <div data-region="path-bar"></div>
             <div data-region="cluster-note"></div>
           </div>
         </div>
         <div class="graph-host" data-region="canvas"></div>
+        <div data-region="empty-stage"></div>
         <div class="stage-zoom-controls" role="group" aria-label="${t('graph.zoom_controls')}">
           <button class="btn btn-outline btn-icon btn-sm" data-act="zoom-in" title="${t('graph.zoom_in')}" aria-label="${t('graph.zoom_in')}">${icon('plus')}</button>
           <button class="btn btn-outline btn-sm stage-zoom-pct tabular" data-act="zoom-fit" data-region="zoom-pct" title="${t('graph.zoom_fit')}" aria-label="${t('graph.zoom_fit')}">100%</button>
@@ -164,6 +208,7 @@ export const mountGraph = (root: HTMLElement): (() => void) => {
           <button class="btn btn-outline btn-icon btn-sm" data-act="zoom-fit" title="${t('graph.zoom_fit')}" aria-label="${t('graph.zoom_fit')}">${icon('maximize')}</button>
           <span class="zoom-divider" aria-hidden="true"></span>
           <button class="btn btn-outline btn-icon btn-sm" data-act="random-repo" title="${t('graph.random_repo')}" aria-label="${t('graph.random_repo')}">${icon('shuffle')}</button>
+          <button class="btn btn-outline btn-icon btn-sm" data-act="export-png" title="${t('graph.export_png')}" aria-label="${t('graph.export_png')}">${icon('image')}</button>
           <button class="btn btn-outline btn-icon btn-sm" data-act="toggle-shortcuts" title="${t('graph.shortcuts_hint')}" aria-label="${t('graph.shortcuts_title')}">${icon('keyboard')}</button>
         </div>
         <div data-region="hover"></div>
@@ -174,7 +219,7 @@ export const mountGraph = (root: HTMLElement): (() => void) => {
     </div>`.value;
 
     canvas = new GraphCanvas(el('[data-region="canvas"]'), {
-      onSelect: (id) => store.select(id),
+      onSelect: handleNodePick,
       onHover: (id) => {
         hoverId = id;
         scheduleHoverRender();
@@ -192,16 +237,25 @@ export const mountGraph = (root: HTMLElement): (() => void) => {
     canvas.canvas.setAttribute('role', 'img');
     canvas.canvas.setAttribute('aria-label', t('graph.canvas_label'));
     canvas.setData(store.data.nodes, store.data.edges, store.data.clusters);
-    applyRoute(currentRoute());
+    applyingRoute = true;
+    const routePath = applyRoute(currentRoute());
+    pathPickFrom = null;
+    pathPair = routePath;
+    activePath = routePath ? findShortestPath(store.weightedAdjacency, routePath[0], routePath[1]) : null;
+    applyingRoute = false;
+    renderedDetailsId = null;
     (el('[data-search]') as HTMLInputElement).value = store.filters.query;
     renderSummary();
     renderPanels();
     renderList();
+    renderPathBar();
+    renderEmptyStage();
     renderDetailsRegion();
     updateCanvas();
     syncChromeBadges();
     syncTitle();
-    if (store.selectedId != null) canvas.focusNode(store.selectedId, 380, { deferDuringBurst: true });
+    if (activePath && activePath.nodes.length > 1) canvas.fitNodes(activePath.nodes, 380, { deferDuringBurst: true });
+    else if (store.selectedId != null) canvas.focusNode(store.selectedId, 380, { deferDuringBurst: true });
   };
 
   const renderSummary = () => {
@@ -209,6 +263,67 @@ export const mountGraph = (root: HTMLElement): (() => void) => {
       <span class="muted tabular">${t('graph.showing_repos', { count: store.visibleNodes.length })}</span>
       ${hasActiveFilters(store.filters) ? html`<button class="link-btn" data-act="clear-all">${t('common.clear_all_filters')}</button>` : ''}`.value;
     renderActiveFilterBar();
+    renderEmptyStage();
+  };
+
+  const renderEmptyStage = () => {
+    const region = root.querySelector<HTMLElement>('[data-region="empty-stage"]');
+    if (!region) return;
+    if (!store.data || !hasActiveFilters(store.filters) || store.visibleNodes.length > 0) {
+      region.innerHTML = '';
+      return;
+    }
+    region.innerHTML = html`<div class="stage-empty" role="status">
+      <p class="strong">${t('data.no_results')}</p>
+      <p class="muted small">${t('search.tryDifferent')}</p>
+      <button type="button" class="btn btn-outline btn-sm" data-act="clear-all">${t('common.clear_all_filters')}</button>
+    </div>`.value;
+  };
+
+  const renderPathBar = () => {
+    const region = root.querySelector<HTMLElement>('[data-region="path-bar"]');
+    if (!region) return;
+    if (pathPickFrom != null) {
+      const from = store.nodeById.get(pathPickFrom);
+      region.innerHTML = html`<div class="stage-path-bar" role="status">
+        <div class="path-bar-head">
+          <span class="path-bar-label">${icon('route')}<span>${t('graph.path_picking', { repo: from?.name ?? '' })}</span></span>
+          <button type="button" class="btn btn-ghost btn-sm" data-act="clear-path">${t('common.close')}</button>
+        </div>
+      </div>`.value;
+      return;
+    }
+    if (!pathPair) {
+      region.innerHTML = '';
+      return;
+    }
+    const startRepo = store.nodeById.get(pathPair[0]);
+    const endRepo = store.nodeById.get(pathPair[1]);
+    if (!activePath) {
+      region.innerHTML = html`<div class="stage-path-bar" role="status">
+        <div class="path-bar-head">
+          <span class="path-bar-label">${icon('route')}<span>${t('graph.path_not_found', { from: startRepo?.name ?? '', to: endRepo?.name ?? '' })}</span></span>
+          <button type="button" class="btn btn-ghost btn-icon btn-sm" data-act="clear-path" aria-label="${t('common.close')}">${icon('x')}</button>
+        </div>
+      </div>`.value;
+      return;
+    }
+    const hops = Math.max(0, activePath.nodes.length - 1);
+    region.innerHTML = html`<div class="stage-path-bar" role="region" aria-label="${t('graph.path_title')}">
+      <div class="path-bar-head">
+        <span class="path-bar-label">${icon('route')}<strong class="small tabular">${t('graph.path_hops', { count: hops })}</strong></span>
+        <span class="path-bar-actions">
+          <button type="button" class="btn btn-ghost btn-icon btn-sm" data-act="copy-link" title="${t('common.copy_link')}" aria-label="${t('common.copy_link')}">${icon('link')}</button>
+          <button type="button" class="btn btn-ghost btn-icon btn-sm" data-act="clear-path" title="${t('common.close')}" aria-label="${t('common.close')}">${icon('x')}</button>
+        </span>
+      </div>
+      <div class="path-steps">${activePath.nodes.map((id, i) => {
+        const node = store.nodeById.get(id);
+        const w = activePath!.weights[i];
+        const pct = w != null ? Math.max(1, Math.min(99, Math.round(w * 100))) : null;
+        return html`<button type="button" class="badge path-step ${store.selectedId === id ? 'is-current' : ''}" data-act="select-hop" data-id="${id}" title="${node?.full_name ?? ''}">${node?.name ?? id}</button>${pct != null ? html`<span class="path-edge dim small tabular">${pct}% →</span>` : ''}`;
+      })}</div>
+    </div>`.value;
   };
 
   const renderActiveFilterBar = () => {
@@ -242,7 +357,7 @@ export const mountGraph = (root: HTMLElement): (() => void) => {
   const renderClusterNote = () => {
     const region = root.querySelector<HTMLElement>('[data-region="cluster-note"]');
     if (!region || !store.data) return;
-    if (store.filters.clusters.size !== 1 || store.selectedId != null) {
+    if (store.filters.clusters.size !== 1 || store.selectedId != null || pathPickFrom != null || pathPair != null) {
       region.innerHTML = '';
       return;
     }
@@ -253,7 +368,10 @@ export const mountGraph = (root: HTMLElement): (() => void) => {
     }
     region.innerHTML = html`<div class="stage-cluster-note">
       ${cluster.description ? html`<p class="muted small clamp-2">${cluster.description}</p>` : ''}
-      ${cluster.keywords.length ? html`<div class="stage-cluster-tags">${cluster.keywords.slice(0, 4).map((kw) => html`<button type="button" class="badge" data-act="tag-query" data-id="${kw}">${kw}</button>`)}</div>` : ''}
+      <div class="stage-cluster-foot">
+        ${cluster.keywords.length ? html`<div class="stage-cluster-tags">${cluster.keywords.slice(0, 4).map((kw) => html`<button type="button" class="badge" data-act="tag-query" data-id="${kw}">${kw}</button>`)}</div>` : ''}
+        <a class="link-btn small nowrap" href="${href('/data', { cluster: String(cluster.id) })}">${t('graph.view_cluster_data')}</a>
+      </div>
     </div>`.value;
   };
 
@@ -270,6 +388,7 @@ export const mountGraph = (root: HTMLElement): (() => void) => {
       ['[', t('graph.shortcut_filters')],
       ['L', t('graph.shortcut_list')],
       ['R', t('graph.shortcut_random')],
+      ['P', t('graph.shortcut_path')],
       ['K / J', t('graph.shortcut_nav_repo')],
       ['0', t('graph.shortcut_fit')],
       ['+ / -', t('graph.shortcut_zoom')],
@@ -413,6 +532,7 @@ export const mountGraph = (root: HTMLElement): (() => void) => {
     const focusInside = document.activeElement instanceof HTMLElement && region.contains(document.activeElement);
     root.querySelector('.graph-page')?.classList.toggle('has-details', Boolean(node));
     if (!node) {
+      renderedDetailsId = null;
       region.inert = true;
       if (focusInside) {
         (root.querySelector<HTMLElement>('.node-list-item[aria-current="true"]') ?? root.querySelector<HTMLElement>('[data-act="toggle-filters"]'))?.focus({ preventScroll: true });
@@ -422,18 +542,27 @@ export const mountGraph = (root: HTMLElement): (() => void) => {
       renderClusterNote();
       return;
     }
+    const sameRepo = renderedDetailsId === node.id;
+    const prevScroll = sameRepo ? (region.querySelector<HTMLElement>('.details-body')?.scrollTop ?? 0) : 0;
+    renderedDetailsId = node.id;
     region.inert = false;
     const ordered = orderedVisibleNodes();
     const index = ordered.findIndex((n) => n.id === node.id);
     const nav = index >= 0 && ordered.length > 1 ? { hasPrev: index > 0, hasNext: index < ordered.length - 1 } : undefined;
     region.innerHTML = renderDetails(node, {
       ...details,
+      pathActive: pathPickFrom === node.id || Boolean(activePath?.nodes.includes(node.id)),
+      skipSwapAnim: sameRepo,
       topic: null,
       nav,
       languages: store.filters.languages,
       lists: store.filters.lists,
       clusters: store.filters.clusters,
     }).value;
+    if (sameRepo && prevScroll > 0) {
+      const body = region.querySelector<HTMLElement>('.details-body');
+      if (body) body.scrollTop = prevScroll;
+    }
     renderClusterNote();
   };
 
@@ -456,6 +585,8 @@ export const mountGraph = (root: HTMLElement): (() => void) => {
       visible: new Set(store.visibleNodes.map((n) => n.id)),
       selectedId: store.selectedId,
       neighbors: store.selectedId == null ? new Set() : (store.adjacency.get(store.selectedId) ?? new Set()),
+      pathNodes: activePath ? new Set(activePath.nodes) : undefined,
+      pathEdges: activePath ? pathEdgeSet(activePath.nodes) : undefined,
       showTrajectories: store.settings.showTrajectories,
       hqRendering: store.settings.hqRendering,
       showClusterLabels: store.settings.showClusterLabels,
@@ -492,8 +623,8 @@ export const mountGraph = (root: HTMLElement): (() => void) => {
         syncListSelection(next.query === '' && store.selectedId != null);
         updateCanvas();
         syncChromeBadges();
-        if (store.selectedId == null) canvas!.fitVisible();
-        writeRoute();
+        if (store.selectedId == null && !activePath) canvas!.fitVisible();
+        if (!applyingRoute) writeRoute(pathPair);
       }, focusKey);
     }),
     store.subscribe(['selection'], () => {
@@ -501,11 +632,12 @@ export const mountGraph = (root: HTMLElement): (() => void) => {
       const fromRelated = document.activeElement instanceof HTMLElement && document.activeElement.classList.contains('related-item') && root.contains(document.activeElement);
       syncListSelection(true);
       renderDetailsRegion();
+      renderPathBar();
       syncTitle();
       if (fromRelated && store.selectedId != null) focusRelatedItem(root);
-      if (store.selectedId != null) canvas.focusNode(store.selectedId);
+      if (store.selectedId != null && !activePath) canvas.focusNode(store.selectedId);
       updateCanvas();
-      writeRoute();
+      if (!applyingRoute) writeRoute(pathPair);
     }),
     store.subscribe(['settings'], () => {
       if (!canvas) return;
@@ -515,7 +647,10 @@ export const mountGraph = (root: HTMLElement): (() => void) => {
     onRoute((route) => {
       if (route.path !== '/' && route.path !== '/graph') return;
       previewRange = null;
-      applyRoute(route);
+      applyingRoute = true;
+      const nextPath = applyRoute(route);
+      applyingRoute = false;
+      applyPathPair(nextPath, Boolean(nextPath));
     }),
   );
 
@@ -579,9 +714,36 @@ export const mountGraph = (root: HTMLElement): (() => void) => {
       'zoom-out': () => canvas?.zoomBy(1 / 1.35),
       'zoom-fit': () => canvas?.resetView(),
       'random-repo': pickRandomRepo,
+      'export-png': () => {
+        void canvas?.exportPng().then((blob) => {
+          if (blob) downloadFile(`mynebula-graph-${new Date().toISOString().slice(0, 10)}.png`, blob, 'image/png');
+        });
+      },
+      'start-path': () => {
+        if (store.selectedId == null) return;
+        if (pathPickFrom === store.selectedId) {
+          clearPath();
+          return;
+        }
+        pathPair = null;
+        activePath = null;
+        pathPickFrom = store.selectedId;
+        renderPathBar();
+        renderDetailsRegion();
+        updateCanvas();
+        writeRoute(null);
+      },
+      'clear-path': () => clearPath(),
+      'select-hop': (btn) => {
+        const id = Number(btn.dataset.id);
+        if (!Number.isFinite(id)) return;
+        store.select(id);
+        canvas?.focusNode(id, 320);
+      },
       'prev-repo': () => stepSelectedRepo(-1),
       'next-repo': () => stepSelectedRepo(1),
       'clear-all': () => {
+        clearPath(false);
         store.clearFilters();
         store.select(null);
       },
@@ -602,18 +764,20 @@ export const mountGraph = (root: HTMLElement): (() => void) => {
         showList = true;
         renderList();
         syncListSelection(true);
-        if (store.selectedId != null) canvas?.focusNode(store.selectedId, 280);
+        if (activePath && activePath.nodes.length > 1) canvas?.fitNodes(activePath.nodes, 280);
+        else if (store.selectedId != null) canvas?.focusNode(store.selectedId, 280);
         else canvas?.fitVisible(280);
         (root.querySelector<HTMLElement>('.node-list-item') ?? root.querySelector<HTMLElement>('[data-act="hide-list"]'))?.focus();
       },
       'hide-list': () => {
         showList = false;
         renderList();
-        if (store.selectedId != null) canvas?.focusNode(store.selectedId, 280);
+        if (activePath && activePath.nodes.length > 1) canvas?.fitNodes(activePath.nodes, 280);
+        else if (store.selectedId != null) canvas?.focusNode(store.selectedId, 280);
         else canvas?.fitVisible(280);
         root.querySelector<HTMLElement>('[data-act="show-list"]')?.focus();
       },
-      select: (btn) => store.select(Number(btn.dataset.id)),
+      select: (btn) => handleNodePick(Number(btn.dataset.id)),
       topic: (btn) => {
         if (!btn.dataset.id) return;
         const params = sharedViewParams(currentRoute().params);
@@ -665,6 +829,16 @@ export const mountGraph = (root: HTMLElement): (() => void) => {
         return;
       }
       if (k === 'r') return e.preventDefault(), pickRandomRepo();
+      if (k === 'p') {
+        if (pathPickFrom != null || pathPair != null) return e.preventDefault(), clearPath();
+        if (store.selectedId != null) {
+          e.preventDefault();
+          pathPickFrom = store.selectedId;
+          renderPathBar();
+          renderDetailsRegion();
+          return;
+        }
+      }
       if (k === 'j' && store.selectedId != null) return e.preventDefault(), stepSelectedRepo(1);
       if (k === 'k' && store.selectedId != null) return e.preventDefault(), stepSelectedRepo(-1);
       if (e.key === '?') {
@@ -678,7 +852,8 @@ export const mountGraph = (root: HTMLElement): (() => void) => {
     if (showShortcuts) {
       showShortcuts = false;
       renderShortcuts();
-    } else if (store.selectedId != null) store.select(null);
+    } else if (pathPickFrom != null || pathPair != null) clearPath();
+    else if (store.selectedId != null) store.select(null);
     else if (window.innerWidth < 900 && filtersOpen) setFiltersOpen(false);
     else if (showList) {
       showList = false;

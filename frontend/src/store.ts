@@ -1,8 +1,9 @@
 import type { GraphNode, GraphPayload, StarListInfo } from './types';
 import { UNCATEGORIZED_LIST_ID } from './types';
 import { buildAdjacency, emptyFilters, filterNodes, type Filters } from './filters';
+import { buildWeightedAdjacency, type WeightedNeighbor } from './graph/path';
 import { upgradeClusterColor } from './graph/style';
-import { buildRepoSearchText } from './search';
+import { buildRepoSearchText, normalizeTag } from './search';
 
 export interface Settings {
   showTrajectories: boolean;
@@ -64,6 +65,9 @@ class Store {
 
   nodeById = new Map<number, GraphNode>();
   adjacency = new Map<number, Set<number>>();
+  weightedAdjacency = new Map<number, WeightedNeighbor[]>();
+  normalizedTagsByNode = new Map<number, ReadonlySet<string>>();
+  nodesByLanguage = new Map<string, GraphNode[]>();
   private searchText = new Map<number, string>();
   private visibleCache: { filters: Filters; data: GraphPayload; nodes: GraphNode[] } | null = null;
   private listeners = new Map<Topic, Set<() => void>>();
@@ -114,6 +118,19 @@ class Store {
     const nodes = this.data?.nodes ?? [];
     this.nodeById = new Map(nodes.map((node) => [node.id, node]));
     this.adjacency = buildAdjacency(this.data?.edges ?? []);
+    this.weightedAdjacency = buildWeightedAdjacency(this.data?.edges ?? []);
+    this.normalizedTagsByNode = new Map(
+      nodes.map((node) => [node.id, new Set([...(node.ai_tags ?? []), ...(node.topics ?? [])].map(normalizeTag).filter(Boolean))]),
+    );
+    const byLang = new Map<string, GraphNode[]>();
+    for (const node of nodes) {
+      if (!node.language) continue;
+      let list = byLang.get(node.language);
+      if (!list) byLang.set(node.language, (list = []));
+      list.push(node);
+    }
+    for (const list of byLang.values()) list.sort((a, b) => b.stargazers_count - a.stargazers_count || a.id - b.id);
+    this.nodesByLanguage = byLang;
     this.searchText = new Map(nodes.map((node) => [node.id, buildRepoSearchText(node)]));
     this.visibleCache = null;
     this.emit('data');

@@ -57,7 +57,7 @@ export const attachTimelineBrush = (
   preview: (range: [number, number]) => void,
   commit: (range: [number, number] | null) => void,
 ): (() => void) => {
-  let drag: { handle: 'start' | 'end' | 'range'; offset: number; range: [number, number]; container: HTMLElement } | null = null;
+  let drag: { handle: 'start' | 'end' | 'range'; offset: number; range: [number, number]; container: HTMLElement; startIndex: number; moved: boolean; toggleOff: boolean } | null = null;
 
   const indexAt = (container: HTMLElement, clientX: number) => {
     const rect = container.getBoundingClientRect();
@@ -71,11 +71,12 @@ export const attachTimelineBrush = (
     event.preventDefault();
     const index = indexAt(container, event.clientX);
     const current = getRange();
-    if (current && index === current[0]) drag = { handle: 'start', offset: 0, range: current, container };
-    else if (current && index === current[1]) drag = { handle: 'end', offset: 0, range: current, container };
+    const toggleOff = Boolean(current && current[0] === index && current[1] === index);
+    if (current && index === current[0]) drag = { handle: 'start', offset: 0, range: current, container, startIndex: index, moved: false, toggleOff };
+    else if (current && index === current[1]) drag = { handle: 'end', offset: 0, range: current, container, startIndex: index, moved: false, toggleOff };
     else if (current && index > current[0] && index < current[1]) {
-      drag = { handle: 'range', offset: index - current[0], range: current, container };
-    } else drag = { handle: 'end', offset: 0, range: [index, index], container };
+      drag = { handle: 'range', offset: index - current[0], range: current, container, startIndex: index, moved: false, toggleOff: false };
+    } else drag = { handle: 'end', offset: 0, range: [index, index], container, startIndex: index, moved: false, toggleOff: false };
     preview(drag.range);
     window.addEventListener('pointermove', onMove);
     window.addEventListener('pointerup', onUp);
@@ -85,6 +86,7 @@ export const attachTimelineBrush = (
   const onMove = (event: PointerEvent) => {
     if (!drag) return;
     const index = indexAt(drag.container, event.clientX);
+    if (index !== drag.startIndex) drag.moved = true;
     const [start, end] = drag.range;
     const last = getPoints().length - 1;
     if (drag.handle === 'start') drag.range = [Math.min(index, end), end];
@@ -102,6 +104,11 @@ export const attachTimelineBrush = (
     window.removeEventListener('pointerup', onUp);
     window.removeEventListener('pointercancel', onUp);
     if (!drag) return;
+    if (!drag.moved && drag.toggleOff) {
+      commit(null);
+      drag = null;
+      return;
+    }
     const [start, end] = drag.range;
     // The full span is the same as no filter.
     commit(start === 0 && end === getPoints().length - 1 ? null : drag.range);

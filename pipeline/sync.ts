@@ -33,6 +33,10 @@ export interface Repo {
   stargazers_count: number;
   starred_at: string | null;
   last_commit_time: string | null;
+  archived?: boolean;
+  homepage?: string | null;
+  license?: string | null;
+  fork?: boolean;
   /** GitHub star-list ids. A repo may belong to several lists. */
   star_list_ids: string[];
   hash?: string;
@@ -68,6 +72,7 @@ export interface Settings {
   llmModel: string;
   outputLanguage: Lang;
   batchSize: number;
+  embedBatchSize: number;
   readmeMaxLength: number;
   readmeConcurrency: number;
   llmConcurrency: number;
@@ -94,8 +99,9 @@ export const loadSettings = (): Settings => {
     llmModel: env('LLM_MODEL', 'Qwen/Qwen3-30B-A3B-Instruct-2507'),
     outputLanguage: env('LLM_OUTPUT_LANGUAGE', 'zh') === 'en' ? 'en' : 'zh',
     batchSize: int('SYNC_BATCH_SIZE', 100),
+    embedBatchSize: int('SYNC_EMBED_BATCH_SIZE', 32),
     readmeMaxLength: int('SYNC_README_MAX_LENGTH', 10000),
-    readmeConcurrency: 6,
+    readmeConcurrency: int('SYNC_README_CONCURRENCY', 6),
     llmConcurrency: int('SYNC_LLM_CONCURRENCY', 4),
     maxClusters: int('GRAPH_MAX_CLUSTERS', 12),
     llmClusterNames: ['1', 'true', 'yes'].includes(env('GRAPH_LLM_NAMES').toLowerCase()),
@@ -398,7 +404,11 @@ export const enrich = async (state: State, settings: Settings, keys: string[]): 
         attemptedEmbed += unembedded.length;
         try {
           const vectors = await model.embed(unembedded.map((r) => embeddingText(r, readmes.get(r.full_name))));
-          unembedded.forEach((repo, i) => (repo.embedding = vectors[i].map((v) => Math.round(v * 1e6) / 1e6)));
+          unembedded.forEach((repo, i) => {
+            const vec = vectors[i];
+            if (vec?.length) repo.embedding = vec.map((v) => Math.round(v * 1e6) / 1e6);
+            else failed += 1;
+          });
         } catch (err) {
           failed += unembedded.length;
           log(`Embedding batch failed (${unembedded.length} repos):`, String(err));
@@ -516,7 +526,54 @@ export const summarizeState = (state: State): CacheStats => {
   };
 };
 
+export interface CacheDiagnostics {
+  missingSummary: number;
+  missingEmbedding: number;
+  unclusteredRepos: number;
+  isolatedRepos: number;
+  avgDegree: number;
+  archivedRepos: number;
+  withHomepage: number;
+  withLicense: number;
+}
+
+/** Extended health diagnostics for CLI inspection without touching disk or network. */
+export const cacheDiagnostics = (state: State): CacheDiagnostics => {
+  const repos = Object.values(state.repos);
+  const clustered = new Set<number>();
+  for (const cluster of Object.values(state.clusters)) {
+    for (const id of cluster.members) clustered.add(id);
+  }
+  const connected = new Set<number>();
+  const edges = state.graph_edges ?? [];
+  for (const [s, t] of edges) {
+    connected.add(s);
+    connected.add(t);
+  }
+  let missingSummary = 0;
+  let missingEmbedding = 0;
+  let unclusteredRepos = 0;
+  let isolatedRepos = 0;
+  let archivedRepos = 0;
+  let withHomepage = 0;
+  let withLicense = 0;
+  for (const repo of repos) {
+    if (!repo.ai_summary?.trim()) missingSummary += 1;
+    if (!repo.embedding?.length) missingEmbedding += 1;
+    if (!clustered.has(repo.id)) unclusteredRepos += 1;
+    if (!connected.has(repo.id)) isolatedRepos += 1;
+    if (repo.archived) archivedRepos += 1;
+    if (repo.homepage) withHomepage += 1;
+    if (repo.license) withLicense += 1;
+  }
+  const avgDegree = repos.length ? Math.round(((edges.length * 2) / repos.length) * 100) / 100 : 0;
+  return { missingSummary, missingEmbedding, unclusteredRepos, isolatedRepos, avgDegree, archivedRepos, withHomepage, withLicense };
+};
+
+const formatDuration = (ms: number): string => (ms < 1000 ? `${Math.round(ms)}ms` : `${(ms / 1000).toFixed(2)}s`);
+
 const main = async () => {
+  const t0 = performance.now();
   const { values, positionals } = parseArgs({
     // Some runners forward a literal `--`; drop it so flags after it still parse.
     args: process.argv.slice(2).filter((arg) => arg !== '--'),
@@ -540,7 +597,7 @@ const main = async () => {
     const state = loadState(settings.cachePath);
     const info = summarizeState(state);
     const sizeKB = exists ? Math.round((statSync(settings.cachePath).size / 1024) * 10) / 10 : 0;
-    console.log(JSON.stringify({ cachePath: settings.cachePath, exists, sizeKB, ...info }, null, 2));
+    console.log(JSON.stringify({ cachePath: settings.cachePath, exists, sizeKB, ...info, diagnostics: cacheDiagnostics(state) }, null, 2));
     return;
   }
   const dryRun = Boolean(values['dry-run']);
@@ -570,10 +627,12 @@ const main = async () => {
     failed = await enrich(state, settings, dirty);
   } else if (dryRun) {
     const analysis = analyze(state);
-    log(`Dry run export: ${analysis.repos.length} repos, ${analysis.edges.length} edges (reused=${analysis.reused}). No files written.`);
+    log(`Dry run export: ${analysis.repos.length} repos, ${analysis.edges.length} edges (reused=${analysis.reused}) in ${formatDuration(performance.now() - t0)}. No files written.`);
     return;
   }
+  const tAnalyze = performance.now();
   const analysis = analyze(state);
+  const analyzeMs = performance.now() - tAnalyze;
   const llmNames = Boolean(values['llm-names'] || settings.llmClusterNames);
   const reuseClusters = shouldReuseClusters(analysis.reused, state, settings.maxClusters, Boolean(values.recluster), llmNames);
   if (!reuseClusters) {
@@ -581,7 +640,8 @@ const main = async () => {
   }
   // fetchStars and each enrich batch already persisted. This write is the edges and groups.
   if (!analysis.reused || !reuseClusters) saveState(state, settings.cachePath);
-  log('Exported', writeSite(state, analysis, settings.outputDir), 'to', settings.outputDir);
+  const exported = writeSite(state, analysis, settings.outputDir);
+  log('Exported', exported, 'to', settings.outputDir, `(analyze ${formatDuration(analyzeMs)}, total ${formatDuration(performance.now() - t0)})`);
   if (failed) log(`${failed} repos failed to embed and will be retried next run`);
 };
 

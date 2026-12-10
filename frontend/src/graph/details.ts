@@ -1,11 +1,11 @@
 import { avatarUrl, html, type Raw } from '../html';
 import { t } from '../i18n';
 import { icon } from '../icons';
-import { arrowListNav, avatarMarkup, compactCount, formatDate } from '../pages/common';
+import { arrowListNav, avatarMarkup, compactCount, formatDate, formatRelativeAge } from '../pages/common';
 import { href } from '../router';
-import { detailTopicLabels, normalizeTag } from '../search';
+import { detailTopicLabels } from '../search';
 import { store } from '../store';
-import { UNCATEGORIZED_LIST_ID, type GraphNode } from '../types';
+import { UNCATEGORIZED_LIST_ID, type GraphNode, type GraphPayload } from '../types';
 
 export type RelatedTab = 'similar' | 'sameTags' | 'sameLang';
 const RELATED_TABS: RelatedTab[] = ['similar', 'sameTags', 'sameLang'];
@@ -59,30 +59,40 @@ export const moveRelatedItem = (event: KeyboardEvent, root: HTMLElement): boolea
 
 type RelatedEntry = { repo: GraphNode; reason?: string };
 
+let relatedCacheData: GraphPayload | null = null;
+const relatedCache = new Map<number, Record<RelatedTab, RelatedEntry[]>>();
+
 export const relatedFor = (node: GraphNode): Record<RelatedTab, RelatedEntry[]> => {
-  const tagsOf = (n: GraphNode) => new Set([...(n.ai_tags ?? []), ...(n.topics ?? [])].map(normalizeTag).filter(Boolean));
-  const nodeTags = tagsOf(node);
+  if (store.data !== relatedCacheData) {
+    relatedCacheData = store.data;
+    relatedCache.clear();
+  }
+  const hit = relatedCache.get(node.id);
+  if (hit) return hit;
+
+  const emptySet: ReadonlySet<string> = new Set();
+  const nodeTags = store.normalizedTagsByNode.get(node.id) ?? emptySet;
   const lists = new Set(node.star_list_ids.filter((lid) => lid !== UNCATEGORIZED_LIST_ID));
 
-  const similar: RelatedEntry[] = (store.data?.edges ?? [])
-    .flatMap(([s, t, score]) => (s === node.id ? [{ id: t, score }] : t === node.id ? [{ id: s, score }] : []))
-    .sort((a, b) => b.score - a.score)
-    .flatMap(({ id, score }) => {
-      const repo = store.nodeById.get(id);
-      if (!repo) return [];
-      const shared = [...tagsOf(repo)].filter((tag) => nodeTags.has(tag)).slice(0, 2).join(', ');
-      const sameList = repo.star_list_ids.some((lid) => lists.has(lid));
-      const pct = Math.max(1, Math.min(99, Math.round(score * 100)));
-      const meta = [shared, sameList ? t('repoDetails.reason_list') : ''].filter(Boolean).join(' · ');
-      return [{ repo, reason: meta || t('repoDetails.reason_semantic', { pct }) }];
-    });
+  const similar: RelatedEntry[] = (store.weightedAdjacency.get(node.id) ?? []).flatMap(({ id, weight: score }) => {
+    const repo = store.nodeById.get(id);
+    if (!repo) return [];
+    const otherTags = store.normalizedTagsByNode.get(repo.id) ?? emptySet;
+    const shared = [...otherTags].filter((tag) => nodeTags.has(tag)).slice(0, 2).join(', ');
+    const sameList = repo.star_list_ids.some((lid) => lists.has(lid));
+    const pct = Math.max(1, Math.min(99, Math.round(score * 100)));
+    const meta = [shared, sameList ? t('repoDetails.reason_list') : ''].filter(Boolean).join(' · ');
+    return [{ repo, reason: meta || t('repoDetails.reason_semantic', { pct }) }];
+  });
 
   const sameTags: RelatedEntry[] = nodeTags.size
     ? store.nodes
         .filter((n) => n.id !== node.id)
         .map((n) => {
-          const other = tagsOf(n);
-          const overlap = [...nodeTags].filter((tag) => other.has(tag));
+          const other = store.normalizedTagsByNode.get(n.id) ?? emptySet;
+          if (!other.size) return { repo: n, overlap: [] as string[], ratio: 0 };
+          const overlap: string[] = [];
+          for (const tag of nodeTags) if (other.has(tag)) overlap.push(tag);
           return { repo: n, overlap, ratio: overlap.length / Math.max(Math.min(nodeTags.size, other.size), 1) };
         })
         .filter(({ overlap, ratio }) => overlap.length >= 1 && ratio >= 0.25)
@@ -92,10 +102,20 @@ export const relatedFor = (node: GraphNode): Record<RelatedTab, RelatedEntry[]> 
     : [];
 
   const sameLang: RelatedEntry[] = node.language
-    ? store.nodes.filter((n) => n.id !== node.id && n.language === node.language).sort((a, b) => b.stargazers_count - a.stargazers_count).slice(0, 10).map((repo) => ({ repo }))
+    ? (store.nodesByLanguage.get(node.language) ?? [])
+        .filter((n) => n.id !== node.id)
+        .slice(0, 10)
+        .map((repo) => ({ repo }))
     : [];
 
-  return { similar, sameTags, sameLang };
+  const result = { similar, sameTags, sameLang };
+  relatedCache.set(node.id, result);
+  return result;
+};
+
+const safeHomepage = (url: string | null | undefined): string | null => {
+  const trimmed = url?.trim() ?? '';
+  return /^https?:\/\//i.test(trimmed) ? trimmed : null;
 };
 
 const repoAvatar = (node: GraphNode, size: 'sm' | 'md') =>
@@ -115,6 +135,9 @@ const relatedItem = ({ repo, reason }: RelatedEntry): Raw =>
 export interface DetailsState {
   relatedTab: RelatedTab;
   graphLink?: boolean;
+  pathAction?: boolean;
+  pathActive?: boolean;
+  skipSwapAnim?: boolean;
   clusters?: ReadonlySet<number>;
   languages?: ReadonlySet<string>;
   lists?: ReadonlySet<string>;
@@ -136,6 +159,8 @@ export const renderDetails = (node: GraphNode, state: DetailsState): Raw => {
   const toggle = (tab: RelatedTab, label: string) =>
     html`<button class="toggle-item" data-act="related-tab" data-tab="${tab}" aria-pressed="${state.relatedTab === tab}">${label}<span class="toggle-count tabular">${related[tab].length}</span></button>`;
   const starredMonth = node.starred_at?.slice(0, 7);
+  const updatedAge = formatRelativeAge(node.last_commit_time);
+  const homepage = safeHomepage(node.homepage);
 
   return html`<div class="details" data-repo-id="${node.id}">
     <div class="details-header">
@@ -144,6 +169,7 @@ export const renderDetails = (node: GraphNode, state: DetailsState): Raw => {
         <a href="${node.html_url}" target="_blank" rel="noopener noreferrer" class="details-name" title="${node.full_name}">${node.name}</a>
         <span class="details-owner-row">
           <span class="muted small truncate">${node.owner}</span>
+          ${node.archived ? html`<span class="badge badge-archived" title="${t('repoDetails.archived_hint')}">${t('repoDetails.archived')}</span>` : ''}
           <button type="button" class="details-copy-repo" data-act="copy-repo" data-value="${node.full_name}" title="${t('common.copy_repo')}" aria-label="${t('common.copy_repo')}">${icon('copy')}</button>
         </span>
       </div>
@@ -152,11 +178,14 @@ export const renderDetails = (node: GraphNode, state: DetailsState): Raw => {
           ? html`<button class="btn btn-ghost btn-icon btn-sm" data-act="prev-repo" ${state.nav.hasPrev ? '' : html`disabled`} title="${t('repoDetails.prev_repo')}" aria-label="${t('repoDetails.prev_repo')}">${icon('chevronLeft')}</button>
               <button class="btn btn-ghost btn-icon btn-sm" data-act="next-repo" ${state.nav.hasNext ? '' : html`disabled`} title="${t('repoDetails.next_repo')}" aria-label="${t('repoDetails.next_repo')}">${icon('chevronRight')}</button>`
           : ''}
+        ${state.pathAction
+          ? html`<button class="btn btn-ghost btn-icon btn-sm ${state.pathActive ? 'is-active-tool' : ''}" data-act="start-path" aria-pressed="${Boolean(state.pathActive)}" title="${t('graph.find_path')}" aria-label="${t('graph.find_path')}">${icon('route')}</button>`
+          : ''}
         <button class="btn btn-ghost btn-icon btn-sm" data-act="copy-link" title="${t('common.copy_link')}" aria-label="${t('common.copy_link')}">${icon('link')}</button>
         <button class="btn btn-ghost btn-icon btn-sm" data-act="close-details" title="${t('repoDetails.close')}" aria-label="${t('repoDetails.close')}">${icon('x')}</button>
       </div>
     </div>
-    <div class="details-body content-swap">
+    <div class="details-body ${state.skipSwapAnim ? '' : 'content-swap'}">
       <dl class="facts">
         <div><dt>${t('repoDetails.stars')}</dt><dd class="tabular">${node.stargazers_count.toLocaleString()}</dd></div>
         ${node.language ? html`<div><dt>${t('data.language')}</dt><dd><button class="cluster-tag" data-act="language" data-id="${node.language}" aria-pressed="${state.languages?.has(node.language) ?? false}" title="${t('search.filter_by_language', { language: node.language })}">${node.language}</button></dd></div>` : ''}
@@ -168,6 +197,7 @@ export const renderDetails = (node: GraphNode, state: DetailsState): Raw => {
                 : lists.map((l) => l.name).join(' · ')
             }</dd></div>`
           : ''}
+        ${node.license ? html`<div><dt>${t('repoDetails.license')}</dt><dd><span class="tabular">${node.license}</span></dd></div>` : ''}
         ${node.starred_at
           ? html`<div><dt>${t('repoDetails.starred')}</dt><dd class="tabular">${
               state.month !== undefined && starredMonth
@@ -175,7 +205,7 @@ export const renderDetails = (node: GraphNode, state: DetailsState): Raw => {
                 : html`<time datetime="${node.starred_at}">${formatDate(node.starred_at)}</time>`
             }</dd></div>`
           : ''}
-        ${node.last_commit_time ? html`<div><dt>${t('repoDetails.updated')}</dt><dd class="tabular"><time datetime="${node.last_commit_time}">${formatDate(node.last_commit_time)}</time></dd></div>` : ''}
+        ${node.last_commit_time ? html`<div><dt>${t('repoDetails.updated')}</dt><dd class="tabular"><span class="nowrap"><time datetime="${node.last_commit_time}">${formatDate(node.last_commit_time)}</time>${updatedAge ? html` <span class="dim small">(${updatedAge})</span>` : ''}</span></dd></div>` : ''}
       </dl>
       <p class="details-summary">${summary || t('repoDetails.no_ai_summary')}</p>
       ${hasBothDesc ? html`<p class="details-orig-desc dim small" title="${t('repoDetails.github_desc')}">${node.description}</p>` : ''}
@@ -189,6 +219,7 @@ export const renderDetails = (node: GraphNode, state: DetailsState): Raw => {
       ${state.graphLink ? html`<a class="btn btn-outline btn-sm details-graph-link" href="${href('/', { node: String(node.id) })}">${t('repoDetails.view_in_graph')}</a>` : ''}
       <div class="details-links">
         <a href="${node.html_url}" target="_blank" rel="noopener noreferrer">GitHub ${icon('external')}</a>
+        ${homepage ? html`<a href="${homepage}" target="_blank" rel="noopener noreferrer">${t('repoDetails.homepage')} ${icon('external')}</a>` : ''}
         <a href="https://deepwiki.com/${node.full_name}" target="_blank" rel="noopener noreferrer">DeepWiki ${icon('external')}</a>
         <a href="https://zread.ai/${node.full_name}" target="_blank" rel="noopener noreferrer">zRead ${icon('external')}</a>
       </div>
@@ -216,9 +247,10 @@ export const renderHoverCard = (node: GraphNode): Raw => {
       <span class="stars muted small tabular nowrap">${icon('star')}${node.stargazers_count.toLocaleString()}</span>
     </div>
     ${node.description || node.ai_summary ? html`<p class="muted small clamp-3">${node.description || node.ai_summary}</p>` : ''}
-    ${node.language || cluster
+    ${node.language || cluster || node.archived
       ? html`<div class="hover-card-meta dim small">
           ${cluster ? html`<span class="hover-card-cluster"><span class="dot" style="--dot:${cluster.color}"></span><span class="truncate">${cluster.name}</span></span>` : ''}
+          ${node.archived ? html`<span class="nowrap">${t('repoDetails.archived')}</span>` : ''}
           ${node.language ? html`<span class="nowrap">${node.language}</span>` : ''}
         </div>`
       : ''}

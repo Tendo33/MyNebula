@@ -9,9 +9,13 @@ const log = (...args: unknown[]) => console.log(new Date().toISOString(), ...arg
 
 /** Run `fn` over items with at most `limit` in flight. */
 export const pool = async <T>(items: T[], limit: number, fn: (item: T) => Promise<void>) => {
-  const queue = [...items];
-  await Promise.all(Array.from({ length: Math.min(limit, queue.length) }, async () => {
-    while (queue.length) await fn(queue.shift()!);
+  let cursor = 0;
+  const workers = Math.min(Math.max(1, limit), items.length);
+  await Promise.all(Array.from({ length: workers }, async () => {
+    while (cursor < items.length) {
+      const idx = cursor++;
+      await fn(items[idx]);
+    }
   }));
 };
 
@@ -67,8 +71,31 @@ export const fetchRetry = async (
 
 // ---- GitHub ----------------------------------------------------------------
 
-const mapStarredItem = (item: any): Partial<Repo> => {
+export const sanitizeHomepage = (raw: unknown): string | null => {
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  if (!trimmed || /\s/.test(trimmed)) return null;
+  const candidate = /^https?:\/\//i.test(trimmed)
+    ? trimmed
+    : /^[a-z][a-z0-9+.-]*:/i.test(trimmed)
+      ? ''
+      : trimmed.includes('.')
+        ? `https://${trimmed}`
+        : '';
+  if (!candidate) return null;
+  try {
+    const parsed = new URL(candidate);
+    if ((parsed.protocol !== 'http:' && parsed.protocol !== 'https:') || parsed.username || parsed.password) return null;
+    if (!parsed.hostname.includes('.')) return null;
+    return parsed.href;
+  } catch {
+    return null;
+  }
+};
+
+export const mapStarredItem = (item: any): Partial<Repo> => {
   const repo = item.repo ?? item;
+  const spdx = typeof repo.license?.spdx_id === 'string' ? repo.license.spdx_id.trim() : '';
   return {
     id: repo.id,
     full_name: repo.full_name,
@@ -82,6 +109,10 @@ const mapStarredItem = (item: any): Partial<Repo> => {
     stargazers_count: repo.stargazers_count ?? 0,
     starred_at: item.starred_at ?? null,
     last_commit_time: repo.pushed_at ?? null,
+    archived: Boolean(repo.archived),
+    homepage: sanitizeHomepage(repo.homepage),
+    license: spdx && spdx !== 'NOASSERTION' ? spdx : null,
+    fork: Boolean(repo.fork),
   };
 };
 
@@ -345,8 +376,15 @@ export const embeddingText = (repo: Repo, readme: string | null | undefined): st
   return parts.join('\n');
 };
 
+/** Strip `<think>...</think>` reasoning blocks emitted by thinking models (Qwen3, DeepSeek-R1, etc.). */
+export const stripThinkBlocks = (text: string): string =>
+  text
+    .replace(/<think>[\s\S]*?<\/think>/gi, '')
+    .replace(/^[\s\S]*?<\/think>/i, '')
+    .trim();
+
 export const parseSummaryJson = (text: string): [string, string[]] => {
-  let body = text.trim();
+  let body = stripThinkBlocks(text);
   if (body.startsWith('```')) {
     const lines = body.split('\n');
     body = (lines.at(-1)!.trim() === '```' ? lines.slice(1, -1) : lines.slice(1)).join('\n');
@@ -373,6 +411,53 @@ export const fallbackTags = (repo: Repo, lang: Lang): string[] => {
   return [...repo.name.replace(/[-_]/g, ' ').split(/\s+/).filter(Boolean).slice(0, 1), generic];
 };
 
+class ApiHttpError extends Error {
+  readonly status: number;
+  constructor(status: number, body: string) {
+    super(`HTTP ${status}: ${body}`);
+    this.status = status;
+  }
+}
+
+export const isSplittableEmbedError = (err: unknown): boolean => {
+  if (err instanceof ApiHttpError) return err.status === 400 || err.status === 413 || err.status === 422;
+  const msg = err instanceof Error ? err.message : String(err);
+  return /^HTTP (400|413|422)\b/.test(msg) || /Embedding response returned|dimension mismatch/i.test(msg);
+};
+
+/**
+ * Run an embedding batch with adaptive binary-split fallback on payload/batch-size
+ * rejections (HTTP 400/413/422) so one oversized text never fails the entire batch.
+ */
+export const embedWithSplit = async (
+  texts: string[],
+  runBatch: (chunk: string[]) => Promise<number[][]>,
+  chunkSize: number,
+): Promise<(number[] | null)[]> => {
+  const out: (number[] | null)[] = new Array(texts.length).fill(null);
+  const runRange = async (start: number, end: number): Promise<void> => {
+    const slice = texts.slice(start, end);
+    try {
+      const vectors = await runBatch(slice);
+      for (let i = 0; i < vectors.length; i += 1) out[start + i] = vectors[i];
+    } catch (err) {
+      if (!isSplittableEmbedError(err)) throw err;
+      if (slice.length <= 1) {
+        log(`Single-item embedding rejected at index ${start}:`, String(err));
+        return;
+      }
+      const mid = start + Math.ceil(slice.length / 2);
+      await runRange(start, mid);
+      await runRange(mid, end);
+    }
+  };
+  const step = Math.max(1, chunkSize);
+  for (let start = 0; start < texts.length; start += step) {
+    await runRange(start, Math.min(texts.length, start + step));
+  }
+  return out;
+};
+
 // ---- model calls -------------------------------------------------------------
 
 export const ai = (settings: Settings) => {
@@ -390,7 +475,7 @@ export const ai = (settings: Settings) => {
       120_000,
       false,
     );
-    if (!response.ok) throw new Error(`HTTP ${response.status}: ${(await response.text()).slice(0, 200)}`);
+    if (!response.ok) throw new ApiHttpError(response.status, (await response.text()).slice(0, 200));
     return await response.json();
   };
   const complete = async (system: string, prompt: string, maxTokens = 2048): Promise<string> => {
@@ -403,33 +488,34 @@ export const ai = (settings: Settings) => {
     return data.choices?.[0]?.message?.content ?? '';
   };
 
-  return {
-    async embed(texts: string[]): Promise<number[][]> {
-      const out: number[][] = [];
-      for (let i = 0; i < texts.length; i += settings.batchSize) {
-        const batch = texts.slice(i, i + settings.batchSize).map((t) => (t.trim() ? t : ' '));
-        const data = await post(settings.embeddingBaseUrl, settings.embeddingApiKey, '/embeddings', { model: settings.embeddingModel, input: batch });
-        if (!Array.isArray(data?.data) || data.data.length !== batch.length) {
-          throw new Error(`Embedding response returned ${Array.isArray(data?.data) ? data.data.length : 0}/${batch.length} vectors`);
-        }
-        const slots: (number[] | undefined)[] = new Array(batch.length);
-        let dim = 0;
-        for (const item of data.data) {
-          const idx = item?.index;
-          if (!Number.isInteger(idx) || idx < 0 || idx >= batch.length || slots[idx] !== undefined) {
-            throw new Error(`Invalid or duplicate embedding index: ${String(idx)}`);
-          }
-          const vec = item?.embedding;
-          if (!Array.isArray(vec) || !vec.length || !vec.every((v: unknown) => typeof v === 'number' && Number.isFinite(v))) {
-            throw new Error(`Embedding vector at index ${idx} is empty or non-finite`);
-          }
-          if (!dim) dim = vec.length;
-          else if (vec.length !== dim) throw new Error(`Embedding dimension mismatch in batch (${vec.length} != ${dim})`);
-          slots[idx] = vec;
-        }
-        for (const vec of slots) out.push(vec!);
+  const embedRequest = async (batch: string[]): Promise<number[][]> => {
+    const cleaned = batch.map((t) => (t.trim() ? t : ' '));
+    const data = await post(settings.embeddingBaseUrl, settings.embeddingApiKey, '/embeddings', { model: settings.embeddingModel, input: cleaned });
+    if (!Array.isArray(data?.data) || data.data.length !== cleaned.length) {
+      throw new Error(`Embedding response returned ${Array.isArray(data?.data) ? data.data.length : 0}/${cleaned.length} vectors`);
+    }
+    const slots: (number[] | undefined)[] = new Array(cleaned.length);
+    let dim = 0;
+    for (const item of data.data) {
+      const idx = item?.index;
+      if (!Number.isInteger(idx) || idx < 0 || idx >= cleaned.length || slots[idx] !== undefined) {
+        throw new Error(`Invalid or duplicate embedding index: ${String(idx)}`);
       }
-      return out;
+      const vec = item?.embedding;
+      if (!Array.isArray(vec) || !vec.length || !vec.every((v: unknown) => typeof v === 'number' && Number.isFinite(v))) {
+        throw new Error(`Embedding vector at index ${idx} is empty or non-finite`);
+      }
+      if (!dim) dim = vec.length;
+      else if (vec.length !== dim) throw new Error(`Embedding dimension mismatch in batch (${vec.length} != ${dim})`);
+      slots[idx] = vec;
+    }
+    return slots.map((vec) => vec!);
+  };
+
+  return {
+    async embed(texts: string[]): Promise<(number[] | null)[]> {
+      const chunkSize = Math.max(1, Math.min(settings.embedBatchSize || 32, settings.batchSize || 100));
+      return embedWithSplit(texts, embedRequest, chunkSize);
     },
 
     async summarize(repo: Repo, readme: string | null | undefined): Promise<[string, string[]] | null> {
@@ -464,7 +550,7 @@ export const ai = (settings: Settings) => {
           exclusion: existing.length ? EXCLUSION[lang].replace('{names}', () => existing.map((n) => `"${n}"`).join(', ')) : '',
         };
         const prompt = CLUSTER_PROMPT[lang].replace(/\{(count|repos|languages|topics|exclusion)\}/g, (_, key) => fill[key]);
-        const text = (await complete(CLUSTER_SYSTEM[lang], prompt, 2560)).trim();
+        const text = stripThinkBlocks(await complete(CLUSTER_SYSTEM[lang], prompt, 2560));
         const line = text.split('\n').find((l) => l.includes('|'))?.trim() ?? text.split('\n')[0];
         const parts = line.split('|');
         if (parts.length >= 3) {

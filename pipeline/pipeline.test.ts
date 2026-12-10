@@ -6,8 +6,8 @@ import { describe, expect, it } from 'vitest';
 
 import { deduplicateNames, detectCommunities, GROUP_ALGO, louvain, matchPrevious, sanitizeClusterName, tagNames } from './cluster.ts';
 import { adaptiveThreshold, analyze, buildEdges, forEachPair, graphKey, normalizeTag, normalizeTags, scorePairs, tagOverlap, writeSite, type Edge } from './graph.ts';
-import { embeddingText, fallbackTags, parseSummaryJson, pickReadmeOid, readmeSignal, retryDelayMs } from './remote.ts';
-import { applyContentHash, assertAllowedApiHost, assignClusters, checkApiHosts, contentHash, enrich, legacyContentHash, loadSettings, loadState, markForEnrichment, saveState, shouldReuseClusters, summarizeState, type Repo, type State } from './sync.ts';
+import { embeddingText, embedWithSplit, fallbackTags, mapStarredItem, parseSummaryJson, pickReadmeOid, readmeSignal, retryDelayMs, sanitizeHomepage, stripThinkBlocks } from './remote.ts';
+import { applyContentHash, assertAllowedApiHost, assignClusters, cacheDiagnostics, checkApiHosts, contentHash, enrich, legacyContentHash, loadSettings, loadState, markForEnrichment, saveState, shouldReuseClusters, summarizeState, type Repo, type State } from './sync.ts';
 
 const repo = (id: number, patch: Partial<Repo> = {}): Repo => ({
   id,
@@ -312,9 +312,75 @@ describe('tags and scores', () => {
 });
 
 describe('text helpers', () => {
-  it('parses model JSON with fences or garbage', () => {
+  it('parses model JSON with fences, thinking blocks, or garbage', () => {
     expect(parseSummaryJson('```json\n{"summary": "Fast", "tags": ["a", "b"]}\n```')).toEqual(['Fast', ['a', 'b']]);
     expect(parseSummaryJson('noise "summary": "S" , "tags": ["x", "y"')[0]).toBe('S');
+    expect(
+      parseSummaryJson('<think>Consider {draft} structure first.</think>\n{"summary": "Clean summary", "tags": ["mcp", "cli"]}'),
+    ).toEqual(['Clean summary', ['mcp', 'cli']]);
+    expect(stripThinkBlocks('draft reasoning</think>Name|Desc|a,b')).toBe('Name|Desc|a,b');
+  });
+
+  it('sanitizes homepages and extracts rich GitHub metadata from starred items', () => {
+    expect(sanitizeHomepage('https://example.com/docs')).toBe('https://example.com/docs');
+    expect(sanitizeHomepage('docs.example.com/start')).toBe('https://docs.example.com/start');
+    expect(sanitizeHomepage('javascript:alert(1)')).toBeNull();
+    expect(sanitizeHomepage('https://user:pass@example.com')).toBeNull();
+    expect(sanitizeHomepage('not a url')).toBeNull();
+    expect(sanitizeHomepage('')).toBeNull();
+
+    const mapped = mapStarredItem({
+      starred_at: '2026-01-01T00:00:00Z',
+      repo: {
+        id: 42,
+        full_name: 'a/b',
+        owner: { login: 'a', avatar_url: 'https://avatars.example/1' },
+        name: 'b',
+        description: 'desc',
+        language: 'Rust',
+        topics: ['k8s'],
+        html_url: 'https://github.com/a/b',
+        stargazers_count: 10,
+        pushed_at: '2026-01-02T00:00:00Z',
+        archived: true,
+        fork: true,
+        homepage: 'b.dev',
+        license: { spdx_id: 'MIT' },
+      },
+    });
+    expect(mapped).toMatchObject({ archived: true, fork: true, homepage: 'https://b.dev/', license: 'MIT' });
+    const noAssert = mapStarredItem({ repo: { id: 43, full_name: 'a/c', name: 'c', html_url: '', license: { spdx_id: 'NOASSERTION' } } });
+    expect(noAssert.license).toBeNull();
+    expect(noAssert.archived).toBe(false);
+  });
+
+  it('splits embedding batches on 400/413/422 to isolate a bad input and fails fast on 401', async () => {
+    const calls: number[] = [];
+    const partial = await embedWithSplit(
+      ['ok-1', 'BAD', 'ok-2', 'ok-3'],
+      async (chunk) => {
+        calls.push(chunk.length);
+        if (chunk.includes('BAD')) throw new Error('HTTP 413: payload too large');
+        return chunk.map((t) => [t.length]);
+      },
+      4,
+    );
+    expect(partial).toEqual([[4], null, [4], [4]]);
+    expect(calls[0]).toBe(4);
+    expect(calls).toContain(2);
+
+    await expect(
+      embedWithSplit(['a', 'b'], async () => {
+        throw new Error('HTTP 401: invalid api key');
+      }, 2),
+    ).rejects.toThrow(/401/);
+  });
+
+  it('normalizes expanded modern dev and bilingual synonyms', () => {
+    expect(normalizeTag('Model-Context-Protocol')).toBe('mcp');
+    expect(normalizeTag('k8s')).toBe('kubernetes');
+    expect(normalizeTag('向量数据库')).toBe('vector-db');
+    expect(normalizeTag('命令行')).toBe('cli');
   });
 
   it('never returns empty fallback tags', () => {
@@ -588,6 +654,44 @@ describe('end to end', () => {
       starLists: 1,
       cachedEdges: 0,
     });
+    state.repos['1'].archived = true;
+    state.repos['1'].homepage = 'https://example.com';
+    state.repos['1'].license = 'MIT';
+    state.graph_edges = [[1, 2, 0.8]];
+    expect(cacheDiagnostics(state)).toEqual({
+      missingSummary: 29,
+      missingEmbedding: 1,
+      unclusteredRepos: 26,
+      isolatedRepos: 28,
+      avgDegree: 0.07,
+      archivedRepos: 1,
+      withHomepage: 1,
+      withLicense: 1,
+    });
+  });
+
+  it('exports optional repo metadata sparsely without invalidating graph_key', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'nebula-meta-'));
+    const state = syntheticState();
+    analyze(state);
+    const keyBefore = state.graph_key;
+    state.repos['1'].archived = true;
+    state.repos['1'].homepage = 'https://example.dev/';
+    state.repos['1'].license = 'Apache-2.0';
+    state.repos['1'].fork = true;
+    const second = analyze(state);
+    expect(second.reused).toBe(true);
+    expect(state.graph_key).toBe(keyBefore);
+
+    writeSite(state, second, dir);
+    const graph = JSON.parse(readFileSync(join(dir, 'graph.json'), 'utf8'));
+    const r1 = graph.nodes.find((n: { id: number }) => n.id === 1);
+    const r2 = graph.nodes.find((n: { id: number }) => n.id === 2);
+    expect(r1).toMatchObject({ archived: true, homepage: 'https://example.dev/', license: 'Apache-2.0', fork: true });
+    expect('archived' in r2).toBe(false);
+    expect('homepage' in r2).toBe(false);
+    expect('license' in r2).toBe(false);
+    expect('fork' in r2).toBe(false);
   });
 
   it('round-trips MN01 binary embedding cache with stable graph_key', () => {

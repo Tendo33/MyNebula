@@ -1,12 +1,13 @@
 import { describe, expect, it } from 'vitest';
 
 import { buildAdjacency, emptyFilters, facetNodes, filterNodes, hasActiveFilters, timelineFacets } from './filters';
+import { buildWeightedAdjacency, findShortestPath, pathEdgeSet } from './graph/path';
 import { monthsFromTimeRange, readGraphLink, sharedViewParams, timeRangeFromMonths, writeGraphLink } from './graph/route';
 import { buildOverviewLinks, canvasTheme, classifyLink, convexHull, hexAlpha, nodeColor, nodeRadius, upgradeClusterColor, CLUSTER_PALETTE, COLORS, type FocusContext } from './graph/style';
 import { filterRepos, nextSort, pageContaining, readLanguages, readLists, readMonth, readPage, readPageSize, readSort, clusterFacetCounts, sortRepos, starMonth, writeLists } from './pages/dataQuery';
-import { highlightMatch, repoNameMarkup, reposToCsv } from './format';
+import { highlightMatch, repoNameMarkup, reposToCsv, reposToMarkdown } from './format';
 import { loadErrorDetail } from './loadError';
-import { buildTagFacets, detailTopicLabels, matchesRepoSearch, normalizeTag, paletteTarget, parseStarsThreshold, rankRepoMatch } from './search';
+import { buildLanguageFacets, buildTagFacets, detailTopicLabels, extractHighlightTerms, isOperatorOnlyQuery, matchesRepoSearch, normalizeTag, paletteTarget, parseStarsThreshold, rankRepoMatch } from './search';
 import type { GraphNode } from './types';
 
 const node = (id: number, patch: Partial<GraphNode> = {}): GraphNode => ({
@@ -68,6 +69,63 @@ describe('search', () => {
     const descOnly = node(3, { name: 'storage', full_name: 'c/storage', description: 'fast storage' });
     expect(rankRepoMatch(exact, 'rag')).toBeGreaterThan(rankRepoMatch(prefix, 'rag'));
     expect(rankRepoMatch(prefix, 'rag')).toBeGreaterThan(rankRepoMatch(descOnly, 'rag'));
+  });
+
+  it('supports power search operators, ranges, aliases, flags, and negation', () => {
+    const repo = node(1, {
+      name: 'mcp-toolkit',
+      owner: 'acme-dev',
+      full_name: 'acme-dev/mcp-toolkit',
+      language: 'TypeScript',
+      stargazers_count: 1500,
+      ai_tags: ['model-context-protocol'],
+      ai_summary: 'Fast MCP server toolkit',
+      homepage: 'https://mcp.dev',
+      license: 'MIT',
+      archived: true,
+    });
+    expect(matchesRepoSearch(repo, 'lang:ts owner:acme tag:mcp')).toBe(true);
+    expect(matchesRepoSearch(repo, 'lang:rust')).toBe(false);
+    expect(matchesRepoSearch(repo, '-lang:python toolkit')).toBe(true);
+    expect(matchesRepoSearch(repo, '-lang:ts toolkit')).toBe(false);
+    expect(matchesRepoSearch(repo, 'stars:1000..2000')).toBe(true);
+    expect(matchesRepoSearch(repo, 'stars:<1000')).toBe(false);
+    expect(matchesRepoSearch(repo, 'stars:>=1500 stars:<=1500')).toBe(true);
+    expect(matchesRepoSearch(repo, 'is:archived has:summary has:homepage has:license license:mit')).toBe(true);
+    expect(matchesRepoSearch(repo, 'is:active')).toBe(false);
+    expect(matchesRepoSearch(repo, 'toolkit -rust')).toBe(true);
+    expect(matchesRepoSearch(repo, 'toolkit -server')).toBe(false);
+    expect(extractHighlightTerms('lang:ts stars:>100 -python mcp toolkit')).toEqual(['mcp', 'toolkit']);
+    expect(isOperatorOnlyQuery('lang:ts stars:>100')).toBe(true);
+    expect(isOperatorOnlyQuery('lang:ts mcp')).toBe(false);
+    expect(buildLanguageFacets(Array.from({ length: 12 }, (_, i) => node(i + 1, { language: `Lang${i}` })), Infinity)).toHaveLength(12);
+  });
+});
+
+describe('semantic path finder', () => {
+  it('finds shortest-hop path and breaks ties by highest cumulative edge weight', () => {
+    const adj = buildWeightedAdjacency([
+      [1, 2, 0.4],
+      [2, 4, 0.5],
+      [1, 3, 0.9],
+      [3, 4, 0.8],
+      [4, 5, 0.7],
+      [6, 7, 0.9],
+    ]);
+    // Both 1->2->4 (0.9) and 1->3->4 (1.7) are 2 hops; must prefer stronger bridge 3.
+    const path = findShortestPath(adj, 1, 5);
+    expect(path).toEqual({ nodes: [1, 3, 4, 5], weights: [0.9, 0.8, 0.7] });
+    expect([...pathEdgeSet(path!.nodes)]).toEqual(['1:3', '3:4', '4:5']);
+    expect(findShortestPath(adj, 1, 6)).toBeNull();
+    expect(findShortestPath(adj, 1, 1)).toEqual({ nodes: [1], weights: [] });
+  });
+
+  it('round-trips ?path=a,b in graph links', () => {
+    const params = writeGraphLink({ nodeId: null, clusters: [], lists: [], languages: [], query: '', from: null, to: null, path: [10, 20] });
+    expect(params.get('path')).toBe('10,20');
+    expect(readGraphLink(params).path).toEqual([10, 20]);
+    expect(readGraphLink(new URLSearchParams('path=10,10')).path).toBeNull();
+    expect(readGraphLink(new URLSearchParams('path=bad')).path).toBeNull();
   });
 });
 
@@ -300,7 +358,26 @@ describe('data page query', () => {
 
   it('escapes HTML safely in highlightMatch and repoNameMarkup', () => {
     expect(highlightMatch('<script>rag</script>', 'rag').value).toBe('&lt;script&gt;<mark class="hl">rag</mark>&lt;/script&gt;');
+    expect(highlightMatch('fast rag engine', 'lang:rust rag -slow').value).toBe('fast <mark class="hl">rag</mark> engine');
     expect(repoNameMarkup('<owner>', 'repo').value).toBe('<span class="repo-owner">&lt;owner&gt;/</span><span class="repo-name">repo</span>');
+    expect(repoNameMarkup('vercel', 'next.js', 'next').value).toBe('<span class="repo-owner">vercel/</span><span class="repo-name"><mark class="hl">next</mark>.js</span>');
+  });
+
+  it('exports grouped Awesome-list Markdown safely', () => {
+    const md = reposToMarkdown(
+      [
+        node(1, { full_name: 'a/alpha', html_url: 'https://github.com/a/alpha', stargazers_count: 2500, language: 'Rust', cluster_id: 0, ai_summary: 'Fast engine' }),
+        node(2, { full_name: 'b/beta', html_url: 'https://github.com/b/beta', stargazers_count: 500, language: 'Go', cluster_id: 0, archived: true, description: 'Legacy tool' }),
+        node(3, { full_name: 'c/gamma', html_url: 'https://github.com/c/gamma', stargazers_count: 100, cluster_id: null }),
+      ],
+      [{ id: 0, name: 'Systems', description: 'Core infra', keywords: [], color: '#E04F5F', repo_count: 2 }],
+      'My Stars',
+    );
+    expect(md).toContain('# My Stars');
+    expect(md).toContain('## Systems (2)');
+    expect(md).toContain('- **[a/alpha](https://github.com/a/alpha)** (★ 2.5k · Rust) — Fast engine');
+    expect(md).toContain('- **[b/beta](https://github.com/b/beta)** (★ 500 · Go · Archived) — Legacy tool');
+    expect(md).toContain('## Other (1)');
   });
 
   it('neutralizes spreadsheet formula prefixes in exported CSV text cells', () => {

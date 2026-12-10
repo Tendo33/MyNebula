@@ -6,10 +6,19 @@ export interface GraphLink {
   query: string;
   from: string | null;
   to: string | null;
+  path?: [number, number] | null;
 }
 
 const MONTH = /^\d{4}-\d{2}$/;
 const month = (v: string | null): string | null => (v && MONTH.test(v) ? v : null);
+
+const readPathParam = (params: URLSearchParams): [number, number] | null => {
+  const parts = (params.get('path') ?? '')
+    .split(',')
+    .map((v) => Number.parseInt(v.trim(), 10))
+    .filter(Number.isFinite);
+  return parts.length === 2 && parts[0] !== parts[1] ? [parts[0], parts[1]] : null;
+};
 
 export const readCsvParam = (params: URLSearchParams, plural: string, singular: string): string[] =>
   (params.get(plural) ?? params.get(singular) ?? '').split(',').map((v) => v.trim()).filter(Boolean);
@@ -30,6 +39,7 @@ export const readGraphLink = (params: URLSearchParams): GraphLink => {
     query: params.get('q') ?? params.get('tag') ?? '',
     from: month(params.get('from')),
     to: month(params.get('to')),
+    path: readPathParam(params),
   };
 };
 
@@ -56,6 +66,7 @@ export const writeGraphLink = (link: GraphLink): URLSearchParams => {
   if (link.query.trim()) params.set('q', link.query.trim());
   if (link.from) params.set('from', link.from);
   if (link.to) params.set('to', link.to);
+  if (link.path) params.set('path', `${link.path[0]},${link.path[1]}`);
   return params;
 };
 

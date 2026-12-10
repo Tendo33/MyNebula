@@ -12,6 +12,7 @@ import {
 
 import { avatarUrl } from '../html';
 import type { ClusterInfo, GraphEdge, GraphNode } from '../types';
+import { pathEdgeKey } from './path';
 import {
   COLORS,
   LINK_WIDTH,
@@ -89,6 +90,8 @@ export interface GraphView {
   visible: ReadonlySet<number>;
   selectedId: number | null;
   neighbors: ReadonlySet<number>;
+  pathNodes?: ReadonlySet<number>;
+  pathEdges?: ReadonlySet<string>;
   showTrajectories: boolean;
   hqRendering: boolean;
   showClusterLabels: boolean;
@@ -166,8 +169,13 @@ export class GraphCanvas {
   private followUntil = 0;
   private bursting = false;
   private pendingFocus: { id: number; duration: number } | null = null;
+  private pendingFitNodes: { ids: number[]; duration: number } | null = null;
   private userInteracted = false;
   private images = new Map<string, HTMLImageElement | 'loading' | 'error'>();
+  private imageQueue: string[] = [];
+  private imageInFlight = 0;
+  private imageDrawTimer = 0;
+  private destroyed = false;
   private pointers = new Map<number, { x: number; y: number }>();
   private gesture:
     | { kind: 'pan'; startX: number; startY: number; origin: Transform; moved: boolean }
@@ -217,9 +225,13 @@ export class GraphCanvas {
   }
 
   destroy(): void {
+    this.destroyed = true;
     this.coasting = false;
     this.sim?.stop();
     window.clearTimeout(this.startTimer);
+    window.clearTimeout(this.imageDrawTimer);
+    this.imageDrawTimer = 0;
+    this.imageQueue = [];
     cancelAnimationFrame(this.frame);
     this.frame = 0;
     this.resizeObserver.disconnect();
@@ -244,7 +256,11 @@ export class GraphCanvas {
         this.settled = true;
         this.hullCache = null;
       }
-      if (this.pendingFocus) {
+      if (this.pendingFitNodes) {
+        const { ids } = this.pendingFitNodes;
+        this.pendingFitNodes = null;
+        this.fitNodes(ids, 0);
+      } else if (this.pendingFocus) {
         const { id } = this.pendingFocus;
         this.pendingFocus = null;
         this.focusNode(id, 0);
@@ -265,6 +281,9 @@ export class GraphCanvas {
     cancelAnimationFrame(this.frame);
     this.frame = 0;
     window.clearTimeout(this.startTimer);
+    window.clearTimeout(this.imageDrawTimer);
+    this.imageDrawTimer = 0;
+    this.imageQueue = [];
     this.clusters = new Map(clusters.map((c) => [c.id, c]));
     const colorOf = new Map(clusters.map((c) => [c.id, c.color]));
     const wedge = new Map(clusters.map((c, i) => [c.id, (i / Math.max(clusters.length, 1)) * Math.PI * 2]));
@@ -298,6 +317,7 @@ export class GraphCanvas {
     this.hullCache = null;
     this.userInteracted = false;
     this.pendingFocus = null;
+    this.pendingFitNodes = null;
     this.bursting = !this.reduceMotion && this.nodes.length > 0;
     this.transform = { k: 1, x: this.width / 2, y: this.height / 2 };
 
@@ -323,7 +343,11 @@ export class GraphCanvas {
   private finishBurst(): void {
     this.bursting = false;
     this.followUntil = 0;
-    if (this.pendingFocus) {
+    if (this.pendingFitNodes) {
+      const { ids, duration } = this.pendingFitNodes;
+      this.pendingFitNodes = null;
+      this.fitNodes(ids, duration || 380);
+    } else if (this.pendingFocus) {
       const { id, duration } = this.pendingFocus;
       this.pendingFocus = null;
       this.focusNode(id, duration || 380);
@@ -369,12 +393,14 @@ export class GraphCanvas {
   }
 
   setView(view: GraphView): void {
+    const emptyIds = new Set<number>();
     const paint =
       view.selectedId !== this.view.selectedId ||
       view.showTrajectories !== this.view.showTrajectories ||
       view.showClusterLabels !== this.view.showClusterLabels ||
       !sameIds(view.visible, this.view.visible) ||
-      !sameIds(view.neighbors, this.view.neighbors);
+      !sameIds(view.neighbors, this.view.neighbors) ||
+      !sameIds(view.pathNodes ?? emptyIds, this.view.pathNodes ?? emptyIds);
     const hqChanged = view.hqRendering !== this.view.hqRendering;
     if (!paint && !hqChanged) return;
     this.view = view;
@@ -423,10 +449,8 @@ export class GraphCanvas {
     this.animateTo({ k: FOCUS_ZOOM, x: this.stageCenterX() - p.x * FOCUS_ZOOM, y: this.height / 2 - p.y * FOCUS_ZOOM }, this.reduceMotion ? 0 : duration);
   }
 
-  private fitTransform(onlyVisible = false): Transform | null {
-    if (!this.nodes.length || !this.width || !this.height) return null;
-    const subset = onlyVisible && this.view.visible.size > 0 && this.view.visible.size < this.nodes.length ? this.nodes.filter((n) => this.view.visible.has(n.id)) : this.nodes;
-    const targets = subset.length ? subset : this.nodes;
+  private fitNodesTransform(targets: SimNode[], onlyVisible = false): Transform | null {
+    if (!targets.length || !this.width || !this.height) return null;
     const usableW = Math.max(120, this.width - this.rightInset);
     const pad = Math.max(24, Math.min(FIT_PADDING, Math.min(usableW, this.height) * 0.09));
     let [minX, maxX, minY, maxY] = [Infinity, -Infinity, Infinity, -Infinity];
@@ -440,6 +464,49 @@ export class GraphCanvas {
     const maxScale = onlyVisible && targets.length <= 4 ? Math.min(MAX_ZOOM, FOCUS_ZOOM) : MAX_ZOOM;
     const k = Math.min(maxScale, Math.max(MIN_ZOOM, Math.min((usableW - pad * 2) / Math.max(maxX - minX, 1), (this.height - pad * 2) / Math.max(maxY - minY, 1))));
     return { k, x: this.stageCenterX() - ((minX + maxX) / 2) * k, y: this.height / 2 - ((minY + maxY) / 2) * k };
+  }
+
+  private fitTransform(onlyVisible = false): Transform | null {
+    if (!this.nodes.length || !this.width || !this.height) return null;
+    const subset = onlyVisible && this.view.visible.size > 0 && this.view.visible.size < this.nodes.length ? this.nodes.filter((n) => this.view.visible.has(n.id)) : this.nodes;
+    return this.fitNodesTransform(subset.length ? subset : this.nodes, onlyVisible);
+  }
+
+  fitNodes(ids: readonly number[], duration = 380, { deferDuringBurst = false } = {}): void {
+    if (deferDuringBurst && this.bursting && !this.userInteracted) {
+      this.pendingFitNodes = { ids: [...ids], duration };
+      return;
+    }
+    this.measure();
+    const targets = ids.map((id) => this.nodeById.get(id)).filter((n): n is SimNode => Boolean(n));
+    const target = this.fitNodesTransform(targets, true);
+    if (!target) return;
+    this.takeOverViewport();
+    this.animateTo(target, this.reduceMotion ? 0 : duration);
+  }
+
+  /** Export the current canvas view as a theme-backed PNG image blob. */
+  async exportPng(): Promise<Blob | null> {
+    if (!this.canvas.width || !this.canvas.height) return null;
+    const out = document.createElement('canvas');
+    out.width = this.canvas.width;
+    out.height = this.canvas.height;
+    const g = out.getContext('2d');
+    if (!g) return null;
+    g.fillStyle = this.isDark ? '#0a0a0a' : '#fafafa';
+    g.fillRect(0, 0, out.width, out.height);
+    const step = Math.max(12, Math.round(24 * this.dpr));
+    g.fillStyle = this.isDark ? 'rgba(237, 237, 237, 0.075)' : 'rgba(23, 23, 23, 0.065)';
+    const dotSize = Math.max(1, Math.round(this.dpr));
+    for (let y = 0; y < out.height; y += step) {
+      for (let x = 0; x < out.width; x += step) g.fillRect(x, y, dotSize, dotSize);
+    }
+    try {
+      g.drawImage(this.canvas, 0, 0);
+      return await new Promise<Blob | null>((resolve) => out.toBlob((blob) => resolve(blob), 'image/png'));
+    } catch {
+      return null;
+    }
   }
 
   private fitTo(duration: number, maxZoom = MAX_ZOOM, onlyVisible = false): void {
@@ -548,23 +615,55 @@ export class GraphCanvas {
   };
 
   private preloadAvatars(): void {
-    if (this.view.hqRendering) this.nodes.forEach((n) => n.avatar && this.image(n.avatar));
+    if (!this.view.hqRendering) return;
+    // Load prominent (larger/higher-star) nodes first with bounded concurrency so large graphs never saturate network queues.
+    const ranked = [...this.nodes].sort((a, b) => b.radius - a.radius);
+    for (const n of ranked) if (n.avatar) this.enqueueImage(n.avatar);
+    this.pumpImageQueue();
+  }
+
+  private enqueueImage(url: string): void {
+    if (this.images.has(url)) return;
+    this.images.set(url, 'loading');
+    this.imageQueue.push(url);
+  }
+
+  private scheduleAvatarRedraw(): void {
+    if (this.destroyed || this.imageDrawTimer) return;
+    this.imageDrawTimer = window.setTimeout(() => {
+      this.imageDrawTimer = 0;
+      if (!this.destroyed) this.requestDraw();
+    }, 50);
+  }
+
+  private pumpImageQueue(): void {
+    if (this.destroyed) return;
+    const MAX_CONCURRENT = 12;
+    while (this.imageInFlight < MAX_CONCURRENT && this.imageQueue.length) {
+      const url = this.imageQueue.shift()!;
+      this.imageInFlight += 1;
+      const img = new Image();
+      img.crossOrigin = 'anonymous';
+      img.decoding = 'async';
+      const done = (ok: boolean) => {
+        this.imageInFlight = Math.max(0, this.imageInFlight - 1);
+        if (this.destroyed) return;
+        this.images.set(url, ok ? img : 'error');
+        if (ok) this.scheduleAvatarRedraw();
+        this.pumpImageQueue();
+      };
+      img.onload = () => done(true);
+      img.onerror = () => done(false);
+      img.src = url;
+    }
   }
 
   private image(url: string): HTMLImageElement | null {
     const cached = this.images.get(url);
     if (cached instanceof HTMLImageElement) return cached;
     if (cached) return null;
-    this.images.set(url, 'loading');
-    const img = new Image();
-    img.crossOrigin = 'anonymous';
-    img.decoding = 'async';
-    img.onload = () => {
-      this.images.set(url, img);
-      this.requestDraw();
-    };
-    img.onerror = () => this.images.set(url, 'error');
-    img.src = url;
+    this.enqueueImage(url);
+    this.pumpImageQueue();
     return null;
   }
 
@@ -603,14 +702,21 @@ export class GraphCanvas {
   }
 
   private hitTest(x: number, y: number): SimNode | null {
+    const pad = Math.min(14, Math.max(3, 6 / Math.max(this.transform.k, 0.05)));
+    let best: SimNode | null = null;
+    let bestDistSq = Infinity;
     for (let i = this.nodes.length - 1; i >= 0; i -= 1) {
       const n = this.nodes[i];
-      if (!this.view.visible.has(n.id) && n.id !== this.view.selectedId) continue;
-      const r = n.radius + 5;
+      if (!this.view.visible.has(n.id) && n.id !== this.view.selectedId && !this.view.pathNodes?.has(n.id)) continue;
+      const r = n.radius + pad;
       const p = this.place(n);
-      if ((p.x - x) ** 2 + (p.y - y) ** 2 <= r * r) return n;
+      const d2 = (p.x - x) ** 2 + (p.y - y) ** 2;
+      if (d2 <= r * r && d2 < bestDistSq) {
+        best = n;
+        bestDistSq = d2;
+      }
     }
-    return null;
+    return best;
   }
 
   private hitTestClusterPill(x: number, y: number): number | null {
@@ -625,6 +731,7 @@ export class GraphCanvas {
     this.userInteracted = true;
     this.bursting = false;
     this.pendingFocus = null;
+    this.pendingFitNodes = null;
     this.followUntil = 0;
     this.animation = null;
   }
@@ -695,7 +802,7 @@ export class GraphCanvas {
       if (g.moved && !this.reduceMotion) this.sim?.alphaTarget(0);
       else if (!g.moved) {
         this.callbacks.onSelect(g.node.id);
-        this.focusNode(g.node.id, 380);
+        if (!this.view.pathNodes?.size) this.focusNode(g.node.id, 380);
       }
     } else if (g?.kind === 'pan' && !g.moved) {
       const { x, y } = this.toWorld(e.clientX, e.clientY);
@@ -789,6 +896,13 @@ export class GraphCanvas {
     } else if (!this.userInteracted && now < this.followUntil) {
       const target = this.fitTransform();
       if (target) {
+        if (target.k > 1.2) {
+          const ratio = 1.2 / target.k;
+          const cx = this.stageCenterX();
+          target.x = cx - (cx - target.x) * ratio;
+          target.y = this.height / 2 - (this.height / 2 - target.y) * ratio;
+          target.k = 1.2;
+        }
         const k = damp(5.5, dt);
         this.transform = {
           k: this.transform.k + (target.k - this.transform.k) * k,
@@ -828,11 +942,22 @@ export class GraphCanvas {
 
     const fadeStep = damp(14, dt);
     const popStep = damp(18, dt);
+    const pathNodes = this.view.pathNodes;
+    const pathActive = Boolean(pathNodes && pathNodes.size > 0);
     let animating = false;
     for (const node of this.nodes) {
-      const emph = node.id === focus.selectedId || node.id === focus.hover?.id;
-      const targetFade = !focus.visible.has(node.id) && !emph ? 0.25 : nodeDimmed(node, focus) && !emph ? UNFOCUSED_NODE_ALPHA : 1;
-      const targetScale = emph ? 1.1 : 1;
+      const onPath = pathActive && pathNodes!.has(node.id);
+      const emph = node.id === focus.selectedId || node.id === focus.hover?.id || onPath;
+      const targetFade = pathActive
+        ? emph
+          ? 1
+          : UNFOCUSED_NODE_ALPHA
+        : !focus.visible.has(node.id) && !emph
+          ? 0.25
+          : nodeDimmed(node, focus) && !emph
+            ? UNFOCUSED_NODE_ALPHA
+            : 1;
+      const targetScale = node.id === focus.selectedId || node.id === focus.hover?.id ? 1.1 : onPath ? 1.06 : 1;
       if (this.reduceMotion || Math.abs(node.fade - targetFade) < 0.008) node.fade = targetFade;
       else {
         node.fade += (targetFade - node.fade) * fadeStep;
@@ -854,13 +979,14 @@ export class GraphCanvas {
       n.drawX = p.x;
       n.drawY = p.y;
     }
-    const anchors = this.drawHulls(focus, tf.k);
+    const anchors = pathActive ? [] : this.drawHulls(focus, tf.k);
     this.drawLinks({ ...focus, showTrajectories: this.view.showTrajectories, clusterOf: this.clusterOf }, view);
     const emphasized: SimNode[] = [];
     const labelCandidates: SimNode[] = [];
     for (const node of this.nodes) {
-      if (showLabel(node.id, focus)) labelCandidates.push(node);
-      if (node.id === focus.selectedId || node.id === hover?.id) emphasized.push(node);
+      const onPath = pathActive && pathNodes!.has(node.id);
+      if (onPath || showLabel(node.id, focus)) labelCandidates.push(node);
+      if (onPath || node.id === focus.selectedId || node.id === hover?.id) emphasized.push(node);
       else this.drawNode(node, focus, tf.k, view);
     }
     emphasized.forEach((n) => this.drawNode(n, focus, tf.k, view));
@@ -1009,7 +1135,8 @@ export class GraphCanvas {
   private drawNodeLabels(candidates: SimNode[], focus: FocusContext, scale: number, view: Box): void {
     if (!candidates.length) return;
     const { ctx } = this;
-    const prio = (id: number) => (id === focus.selectedId ? 3 : id === focus.hover?.id ? 2 : 1);
+    const pathNodes = this.view.pathNodes;
+    const prio = (id: number) => (id === focus.selectedId ? 4 : pathNodes?.has(id) ? 3 : id === focus.hover?.id ? 2 : 1);
     const ordered = [...candidates].sort((a, b) => prio(b.id) - prio(a.id) || b.radius - a.radius).slice(0, 18);
     const placed: Box[] = [];
     const fontSize = Math.min(20, 12 / scale);
@@ -1021,7 +1148,8 @@ export class GraphCanvas {
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     for (const n of ordered) {
-      const primary = n.id === focus.selectedId || n.id === focus.hover?.id;
+      const onPath = Boolean(pathNodes?.has(n.id));
+      const primary = n.id === focus.selectedId || n.id === focus.hover?.id || onPath;
       const x = n.drawX!;
       const y = n.drawY!;
       if (!this.onScreen(x, y, n.radius + fontSize * 8, view)) continue;
@@ -1043,17 +1171,36 @@ export class GraphCanvas {
 
   private drawLinks(context: LinkContext, view: Box): void {
     const { ctx } = this;
+    const pathEdges = this.view.pathEdges;
+    const pathActive = Boolean(pathEdges && pathEdges.size > 0);
     if (!this.linkStylesReady) {
       const colors = { hidden: COLORS.TRANSPARENT, ghost: this.theme.ghostLink, active: this.theme.linkActive, default: this.theme.linkDefault, dim: this.theme.linkDim };
-      this.paintedLinks = [];
+      const baseLinks: SimLink[] = [];
+      const activeLinks: SimLink[] = [];
       for (const l of this.links) {
-        const kind = classifyLink(l, context, this.overview.has(l));
+        if (pathActive && pathEdges!.has(pathEdgeKey(l.sourceId, l.targetId))) {
+          l.stroke = { color: this.theme.linkActive, width: 2.5 };
+          activeLinks.push(l);
+          continue;
+        }
+        const kind = pathActive ? (context.showTrajectories && this.overview.has(l) ? 'dim' : 'hidden') : classifyLink(l, context, this.overview.has(l));
         const width = LINK_WIDTH[kind];
         l.stroke = { color: colors[kind], width };
-        if (width) this.paintedLinks.push(l);
+        if (width) (kind === 'active' ? activeLinks : baseLinks).push(l);
       }
+      this.paintedLinks = [...baseLinks, ...activeLinks];
       this.linkStylesReady = true;
     }
+    // Batch consecutive links with identical (color, width, quantized alpha) into one path to cut stroke() overhead.
+    let curColor = '';
+    let curWidth = -1;
+    let curAlpha = -1;
+    let pathOpen = false;
+    const flush = () => {
+      if (!pathOpen) return;
+      ctx.stroke();
+      pathOpen = false;
+    };
     for (const l of this.paintedLinks) {
       const x1 = l.source.drawX!;
       const y1 = l.source.drawY!;
@@ -1061,16 +1208,25 @@ export class GraphCanvas {
       const y2 = l.target.drawY!;
       const bulge = Math.hypot(x2 - x1, y2 - y1) * 0.1;
       if (this.width > 0 && (Math.max(x1, x2) + bulge < view.x0 || Math.min(x1, x2) - bulge > view.x1 || Math.max(y1, y2) + bulge < view.y0 || Math.min(y1, y2) - bulge > view.y1)) continue;
-      const alpha = Math.min(l.source.fade, l.target.fade, 1) ** 0.5;
-      if (alpha <= 0) continue;
-      ctx.globalAlpha = alpha;
-      ctx.strokeStyle = l.stroke!.color;
-      ctx.lineWidth = l.stroke!.width;
-      ctx.beginPath();
+      const rawAlpha = Math.min(l.source.fade, l.target.fade, 1) ** 0.5;
+      if (rawAlpha <= 0) continue;
+      const alpha = Math.round(rawAlpha * 10) / 10;
+      const { color, width } = l.stroke!;
+      if (color !== curColor || width !== curWidth || alpha !== curAlpha) {
+        flush();
+        ctx.globalAlpha = alpha;
+        ctx.strokeStyle = color;
+        ctx.lineWidth = width;
+        ctx.beginPath();
+        curColor = color;
+        curWidth = width;
+        curAlpha = alpha;
+        pathOpen = true;
+      }
       ctx.moveTo(x1, y1);
       ctx.quadraticCurveTo((x1 + x2) / 2 + (y2 - y1) * 0.1, (y1 + y2) / 2 - (x2 - x1) * 0.1, x2, y2);
-      ctx.stroke();
     }
+    flush();
     ctx.globalAlpha = 1;
   }
 
@@ -1083,16 +1239,17 @@ export class GraphCanvas {
     const visible = focus.visible.has(node.id);
     const isSelected = focus.selectedId === node.id;
     const isHovered = focus.hover?.id === node.id;
+    const onPath = Boolean(this.view.pathNodes?.has(node.id));
     const dimmed = nodeDimmed(node, focus);
-    const resting = focus.selectedId === undefined && focus.hover == null;
-    const ghost = !visible && !isSelected && !isHovered;
-    const color = ghost ? this.theme.ghostNode : dimmed ? COLORS.NODE_DEFAULT : nodeColor(node, focus);
+    const resting = focus.selectedId === undefined && focus.hover == null && !onPath;
+    const ghost = !visible && !isSelected && !isHovered && !onPath;
+    const color = ghost ? this.theme.ghostNode : dimmed && !onPath ? COLORS.NODE_DEFAULT : nodeColor(node, focus);
 
     ctx.globalAlpha = node.fade;
     const sprite = this.view.hqRendering && node.avatar && !ghost ? this.avatarSprite(node.avatar) : null;
     if (sprite) {
       ctx.drawImage(sprite, x - r, y - r, r * 2, r * 2);
-      if (!isSelected && !isHovered) {
+      if (!isSelected && !isHovered && !onPath) {
         ctx.beginPath();
         ctx.arc(x, y, r, 0, Math.PI * 2);
         ctx.strokeStyle = resting && node.cluster_id != null && node.color ? hexAlpha(node.color, 0.55) : this.theme.ring;
@@ -1102,14 +1259,14 @@ export class GraphCanvas {
     } else {
       ctx.beginPath();
       ctx.arc(x, y, ghost ? r * 0.8 : r, 0, Math.PI * 2);
-      ctx.fillStyle = resting && !ghost && node.cluster_id != null && node.color ? node.color : color;
+      ctx.fillStyle = (resting || onPath) && !ghost && node.cluster_id != null && node.color ? node.color : color;
       ctx.fill();
     }
-    if ((showClusterHue(node, focus) && !dimmed && !isSelected && !isHovered) || isSelected || isHovered) {
+    if ((showClusterHue(node, focus) && !dimmed && !isSelected && !isHovered) || isSelected || isHovered || onPath) {
       ctx.beginPath();
       ctx.arc(x, y, r + 1.5 / scale, 0, Math.PI * 2);
-      ctx.strokeStyle = isSelected ? this.theme.selected : isHovered ? this.theme.hover : color;
-      ctx.lineWidth = (isSelected || isHovered ? 2 : 1.35) / scale;
+      ctx.strokeStyle = isSelected || onPath ? this.theme.selected : isHovered ? this.theme.hover : color;
+      ctx.lineWidth = (isSelected || isHovered || onPath ? 2 : 1.35) / scale;
       ctx.stroke();
     }
     ctx.globalAlpha = 1;

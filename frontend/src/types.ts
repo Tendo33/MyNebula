@@ -18,6 +18,10 @@ export interface GraphNode {
   topics?: string[] | null;
   starred_at?: string | null;
   last_commit_time?: string | null;
+  archived?: boolean;
+  homepage?: string | null;
+  license?: string | null;
+  fork?: boolean;
   cluster_id: number | null;
   star_list_ids: string[];
 }

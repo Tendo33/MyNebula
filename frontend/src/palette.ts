@@ -1,11 +1,12 @@
 import { avatarUrl, html, onAction, type Raw } from './html';
 import { getLang, setLang, t } from './i18n';
 import { icon } from './icons';
-import { avatarMarkup, highlightMatch, reducedMotion, repoNameMarkup } from './pages/common';
+import { avatarMarkup, downloadFile, highlightMatch, reducedMotion, repoNameMarkup, reposToCsv, reposToMarkdown } from './pages/common';
 import { currentRoute, navigate } from './router';
 import {
   buildLanguageFacets,
   buildTagFacets,
+  isOperatorOnlyQuery,
   matchesClusterSearch,
   matchesFacetSearch,
   normalizeSearchQuery,
@@ -14,6 +15,8 @@ import {
   rankRepoMatch,
   repoSearchMatcher,
 } from './search';
+import { hasActiveFilters } from './filters';
+import { site } from './site';
 import { store } from './store';
 import { getTheme, setTheme } from './theme';
 import type { ClusterInfo, GraphNode } from './types';
@@ -62,12 +65,34 @@ const saveRecent = (items: string[]) => {
 const buildActions = (): ActionDef[] => {
   const nextTheme = document.documentElement.classList.contains('dark') ? 'light' : 'dark';
   const nextLang = getLang() === 'zh' ? 'en' : 'zh';
+  const dateTag = new Date().toISOString().slice(0, 10);
   const defs: [string, string, string, string, () => void][] = [
     ['go-graph', 'search.action_graph', 'graph map home nebula 图谱 首页 星云', 'network', () => navigate('/')],
     ['go-data', 'search.action_data', 'data table list csv 数据 表格 列表', 'table', () => navigate('/data')],
     ['go-settings', 'search.action_settings', 'settings config site appearance 设置 配置 外观', 'sliders', () => navigate('/settings')],
     ['toggle-theme', nextTheme === 'dark' ? 'search.action_theme_dark' : 'search.action_theme_light', `theme dark light mode appearance 主题 深色 浅色 暗黑 ${getTheme()}`, nextTheme === 'dark' ? 'moon' : 'sun', () => setTheme(nextTheme)],
     ['toggle-lang', nextLang === 'zh' ? 'search.action_lang_zh' : 'search.action_lang_en', 'language english chinese zh en 语言 中文 英文', 'globe', () => setLang(nextLang)],
+    [
+      'random-repo',
+      'search.action_random_repo',
+      'random explore surprise lucky repo 随机 探索 仓库',
+      'shuffle',
+      () => {
+        const pool = store.visibleNodes.length ? store.visibleNodes : store.nodes;
+        const pick = pool[Math.floor(Math.random() * pool.length)];
+        if (pick) navigate(paletteTarget(currentRoute().path), { node: String(pick.id) });
+      },
+    ],
+    ...(hasActiveFilters(store.filters)
+      ? [['clear-filters', 'search.action_clear_filters', 'clear reset filters 清除 重置 筛选', 'x', () => { store.clearFilters(); store.select(null); }] as [string, string, string, string, () => void]]
+      : []),
+    ...(store.data
+      ? [
+          ['export-md', 'search.action_export_md', 'export markdown awesome readme list 导出 文档 列表', 'fileText', () => store.data && downloadFile(`mynebula-stars-${dateTag}.md`, reposToMarkdown(store.visibleNodes.length ? store.visibleNodes : store.data.nodes, store.data.clusters, site.name), 'text/markdown;charset=utf-8')] as [string, string, string, string, () => void],
+          ['export-csv', 'search.action_export_csv', 'export csv excel table 导出 表格', 'download', () => store.data && downloadFile(`mynebula-stars-${dateTag}.csv`, reposToCsv(store.visibleNodes.length ? store.visibleNodes : store.data.nodes, store.data.clusters), 'text/csv;charset=utf-8')] as [string, string, string, string, () => void],
+        ]
+      : []),
+    ['copy-link', 'search.action_copy_link', 'copy share link url 复制 分享 链接', 'link', () => void navigator.clipboard?.writeText(location.href).catch(() => {})],
     ['toggle-trajectories', 'search.action_toggle_trajectories', 'trajectories edges links lines 轨迹 连线 边', 'network', () => store.updateSettings({ showTrajectories: !store.settings.showTrajectories })],
     ['toggle-avatars', 'search.action_toggle_avatars', 'avatars hq quality rendering 头像 高质量 渲染', 'sliders', () => store.updateSettings({ hqRendering: !store.settings.hqRendering })],
     ['toggle-cluster-labels', 'search.action_toggle_cluster_labels', 'cluster labels territory names 聚类 标签 名称', 'tag', () => store.updateSettings({ showClusterLabels: !store.settings.showClusterLabels })],
@@ -93,7 +118,7 @@ export const buildResults = (
     if (commandOnly) return actions.map(toRes);
     if (norm.length >= 2) actions.slice(0, 3).forEach((a) => results.push(toRes(a)));
   }
-  const facetsOff = parseStarsThreshold(norm) !== null;
+  const facetsOff = parseStarsThreshold(norm) !== null || isOperatorOnlyQuery(norm);
   if (filter === 'all' || filter === 'repos') {
     const match = repoSearchMatcher(norm);
     nodes
@@ -112,12 +137,12 @@ export const buildResults = (
     );
   }
   if (filter === 'all' || filter === 'languages') {
-    buildLanguageFacets(nodes).filter(([l]) => matchesFacetSearch(l, norm)).slice(0, 5).forEach(([l, count]) =>
+    buildLanguageFacets(nodes, Number.POSITIVE_INFINITY).filter(([l]) => matchesFacetSearch(l, norm)).slice(0, 5).forEach(([l, count]) =>
       results.push({ type: 'language', id: l, title: l, subtitle: t('search.filter_by_language', { language: l }), meta: t('search.repo_count', { count }) }),
     );
   }
   if (filter === 'all' || filter === 'tags') {
-    buildTagFacets(nodes).filter(([tag]) => matchesFacetSearch(tag, norm)).slice(0, 5).forEach(([tag, count]) =>
+    buildTagFacets(nodes, Number.POSITIVE_INFINITY).filter(([tag]) => matchesFacetSearch(tag, norm)).slice(0, 5).forEach(([tag, count]) =>
       results.push({ type: 'tag', id: tag, title: tag, subtitle: t('search.filter_by_tag', { tag }), meta: t('search.repo_count', { count }) }),
     );
   }
@@ -235,7 +260,7 @@ export const initPalette = (): void => {
           (r, i) => html`<button class="palette-item" role="option" id="palette-option-${i}" data-act="choose" data-index="${i}" aria-selected="${i === selected}">
             ${resultIcon(r)}
             <span class="palette-item-body">
-              <span class="palette-item-title">${r.type === 'repo' ? html`<span class="truncate strong">${repoNameMarkup(r.data.owner, r.data.name)}</span>` : html`<span class="truncate strong">${highlightMatch(r.title, clean)}</span>`}<span class="type-tag">${t(TYPE_LABELS[r.type])}</span></span>
+              <span class="palette-item-title">${r.type === 'repo' ? html`<span class="truncate strong">${repoNameMarkup(r.data.owner, r.data.name, clean)}</span>` : html`<span class="truncate strong">${highlightMatch(r.title, clean)}</span>`}<span class="type-tag">${t(TYPE_LABELS[r.type])}</span></span>
               ${r.subtitle ? html`<span class="muted small truncate">${highlightMatch(r.subtitle, clean)}</span>` : ''}
             </span>
             <span class="stars palette-meta muted small nowrap tabular">${r.type === 'repo' ? icon('star') : ''}${r.meta}</span>

@@ -2,10 +2,11 @@ import { html, onAction } from '../html';
 import { getLang, setLang, t } from '../i18n';
 import { icon } from '../icons';
 import { buildLanguageFacets } from '../search';
+import { site } from '../site';
 import { store } from '../store';
 import { getTheme, setTheme, type ThemePreference } from '../theme';
 import { UNCATEGORIZED_LIST_ID } from '../types';
-import { copyWithFeedback, downloadFile, reposToCsv } from './common';
+import { copyWithFeedback, downloadFile, reposToCsv, reposToMarkdown } from './common';
 import { applySiteGate, rememberSiteDraft, rememberSiteFile, renderSiteSection, restoreSiteFile, submitSiteForm, syncSitePreview } from './siteForm';
 
 const SYNC_PRESETS = [
@@ -73,7 +74,7 @@ export const mountSettings = (root: HTMLElement): (() => void) => {
             ? html`<div class="lang-dist"><span class="muted small">${t('settings.language_distribution')}</span><div class="chips">${topLangs.map(([lang, count]) => html`<a class="chip" href="#/data?language=${encodeURIComponent(lang)}">${icon('code')}${lang}<span class="chip-count tabular">${count}</span></a>`)}</div></div>`
             : ''}
           ${data
-            ? html`<div class="setting data-export-row"><div class="setting-text"><span class="setting-title">${t('settings.export_data')}</span><span class="muted small">${t('settings.export_data_desc')}</span></div><div class="setting-control data-export-actions"><button type="button" class="btn btn-outline btn-sm" data-act="export-csv">${icon('download')}${t('common.export_csv')}</button><button type="button" class="btn btn-outline btn-sm" data-act="export-json">${icon('download')}${t('common.export_json')}</button></div></div>`
+            ? html`<div class="setting data-export-row"><div class="setting-text"><span class="setting-title">${t('settings.export_data')}</span><span class="muted small">${t('settings.export_data_desc')}</span></div><div class="setting-control data-export-actions"><button type="button" class="btn btn-outline btn-sm" data-act="export-csv">${icon('download')}${t('common.export_csv')}</button><button type="button" class="btn btn-outline btn-sm" data-act="export-md">${icon('fileText')}${t('common.export_md')}</button><button type="button" class="btn btn-outline btn-sm" data-act="export-json">${icon('download')}${t('common.export_json')}</button></div></div>`
             : ''}
           ${data && data.total_repos > data.nodes.length ? html`<p class="muted small settings-note">${t('settings.missing_repos', { count: data.total_repos - data.nodes.length })}</p>` : ''}
         </div>
@@ -89,6 +90,9 @@ export const mountSettings = (root: HTMLElement): (() => void) => {
             <button type="button" class="btn btn-ghost btn-icon btn-sm code-copy" data-act="copy-sync" title="${t('common.copy')}" aria-label="${t('common.copy')}">${icon('copy')}</button>
           </div>
           <p class="muted small">${t('settings.sync_flags')}</p>
+          ${/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(site.repository.trim())
+            ? html`<a class="btn btn-outline btn-sm sync-actions-link" href="https://github.com/${site.repository.trim()}/actions/workflows/pages.yml" target="_blank" rel="noopener noreferrer">${t('settings.open_actions')} ${icon('external')}</a>`
+            : ''}
         </div>
       </section>
     </div></div>`.value;
@@ -126,6 +130,7 @@ export const mountSettings = (root: HTMLElement): (() => void) => {
     },
     'copy-sync': (btn) => void copyWithFeedback(root.querySelector<HTMLElement>('[data-sync-cmd]')?.textContent?.trim() || 'pnpm sync', btn),
     'export-csv': () => store.data && downloadFile(`mynebula-stars-${new Date().toISOString().slice(0, 10)}.csv`, reposToCsv(store.data.nodes, store.data.clusters), 'text/csv;charset=utf-8'),
+    'export-md': () => store.data && downloadFile(`mynebula-stars-${new Date().toISOString().slice(0, 10)}.md`, reposToMarkdown(store.data.nodes, store.data.clusters, site.name), 'text/markdown;charset=utf-8'),
     'export-json': () => store.data && downloadFile(`mynebula-graph-${new Date().toISOString().slice(0, 10)}.json`, JSON.stringify(store.data, null, 2), 'application/json;charset=utf-8'),
     'show-token': (btn) => {
       const input = root.querySelector<HTMLInputElement>('#site-token');
