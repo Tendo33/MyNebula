@@ -1,7 +1,7 @@
 import { avatarUrl, html, onAction, type Raw } from './html';
 import { getLang, setLang, t } from './i18n';
 import { icon } from './icons';
-import { avatarMarkup, downloadFile, highlightMatch, reducedMotion, repoNameMarkup, reposToCsv, reposToMarkdown } from './pages/common';
+import { avatarMarkup, downloadFile, highlightMatch, reducedMotion, repoNameMarkup, reposToCsv, reposToMarkdown, reposToObsidianCanvas } from './pages/common';
 import { currentRoute, navigate } from './router';
 import {
   buildLanguageFacets,
@@ -15,7 +15,7 @@ import {
   rankRepoMatch,
   repoSearchMatcher,
 } from './search';
-import { hasActiveFilters } from './filters';
+import { hasActiveFilters, recentTimelineRange } from './filters';
 import { site } from './site';
 import { store } from './store';
 import { getTheme, setTheme } from './theme';
@@ -88,8 +88,25 @@ const buildActions = (): ActionDef[] => {
       : []),
     ...(store.data
       ? [
+          ...(store.data.timeline.length > 0
+            ? [
+                [
+                  'filter-recent',
+                  'search.action_filter_recent',
+                  'recent latest new stars months timeline 近期 最近 新增 星标 时间',
+                  'calendar',
+                  () => {
+                    const range = store.data ? recentTimelineRange(store.data.timeline, 3) : null;
+                    if (!range) return;
+                    store.setFilters({ timeRange: range });
+                    if (currentRoute().path === '/settings') navigate('/');
+                  },
+                ] as [string, string, string, string, () => void],
+              ]
+            : []),
           ['export-md', 'search.action_export_md', 'export markdown awesome readme list 导出 文档 列表', 'fileText', () => store.data && downloadFile(`mynebula-stars-${dateTag}.md`, reposToMarkdown(store.visibleNodes.length ? store.visibleNodes : store.data.nodes, store.data.clusters, site.name), 'text/markdown;charset=utf-8')] as [string, string, string, string, () => void],
           ['export-csv', 'search.action_export_csv', 'export csv excel table 导出 表格', 'download', () => store.data && downloadFile(`mynebula-stars-${dateTag}.csv`, reposToCsv(store.visibleNodes.length ? store.visibleNodes : store.data.nodes, store.data.clusters), 'text/csv;charset=utf-8')] as [string, string, string, string, () => void],
+          ['export-canvas', 'search.action_export_canvas', 'export obsidian canvas json graph map 导出 画布', 'network', () => store.data && downloadFile(`mynebula-stars-${dateTag}.canvas`, reposToObsidianCanvas(store.visibleNodes.length ? store.visibleNodes : store.data.nodes, store.data.edges, store.data.clusters), 'application/json;charset=utf-8')] as [string, string, string, string, () => void],
         ]
       : []),
     ['copy-link', 'search.action_copy_link', 'copy share link url 复制 分享 链接', 'link', () => void navigator.clipboard?.writeText(location.href).catch(() => {})],

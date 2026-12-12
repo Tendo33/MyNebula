@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { buildAdjacency, emptyFilters, facetNodes, filterNodes, hasActiveFilters, timelineFacets } from './filters';
+import { buildAdjacency, emptyFilters, facetNodes, filterNodes, hasActiveFilters, recentTimelineRange, timelineFacets } from './filters';
 import { buildWeightedAdjacency, findShortestPath, pathEdgeSet } from './graph/path';
 import { monthsFromTimeRange, readGraphLink, sharedViewParams, timeRangeFromMonths, writeGraphLink } from './graph/route';
 import { buildOverviewLinks, canvasTheme, classifyLink, convexHull, hexAlpha, nodeColor, nodeRadius, upgradeClusterColor, CLUSTER_PALETTE, COLORS, type FocusContext } from './graph/style';
@@ -499,5 +499,23 @@ describe('custom select', () => {
     expect(parsed.nodes.filter((n: { type: string }) => n.type === 'text')).toHaveLength(2);
     expect(parsed.edges).toHaveLength(1);
     expect(parsed.edges[0]).toMatchObject({ fromNode: 'repo-1', toNode: 'repo-2', label: '85%' });
+  });
+
+  it('computes inclusive recent timeline index windows safely', () => {
+    const pt = (date: string, count: number) => ({
+      date,
+      count,
+      repos: [] as string[],
+      top_languages: [] as string[],
+      top_topics: [] as string[],
+    });
+    expect(recentTimelineRange([], 3)).toBeNull();
+    expect(recentTimelineRange([pt('2026-10', 2)], 3)).toEqual([0, 0]);
+    expect(
+      recentTimelineRange(
+        [pt('2026-08', 1), pt('2026-09', 2), pt('2026-10', 3), pt('2026-11', 4), pt('2026-12', 5)],
+        3,
+      ),
+    ).toEqual([2, 4]);
   });
 });

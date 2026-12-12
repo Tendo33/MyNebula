@@ -114,3 +114,11 @@ export const visibleClusters = (clusters: ClusterInfo[], nodes: GraphNode[]): Cl
   const ids = new Set(nodes.map((node) => node.cluster_id).filter((id) => id != null));
   return clusters.filter((cluster) => ids.has(cluster.id));
 };
+
+/** Inclusive timeline index range covering the latest `months` active timeline points. */
+export const recentTimelineRange = (timeline: TimelinePoint[], months = 3): [number, number] | null => {
+  if (!timeline.length || months <= 0) return null;
+  const end = timeline.length - 1;
+  const start = Math.max(0, timeline.length - Math.floor(months));
+  return [start, end];
+};
