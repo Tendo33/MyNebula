@@ -191,8 +191,13 @@ const runCli = (): void => {
     if (a === '--json') asJson = true;
     else if (a === '--lang' && args[i + 1]) language = args[++i];
     else if (a === '--cluster' && args[i + 1]) cluster = args[++i];
-    else if (a === '--recent' && args[i + 1]) recentDays = Number(args[++i]) || 0;
-    else if (a === '--limit' && args[i + 1]) limit = Number(args[++i]) || 10;
+    else if (a === '--recent' && args[i + 1]) {
+      const parsed = Number(args[++i]);
+      recentDays = Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
+    } else if (a === '--limit' && args[i + 1]) {
+      const parsed = Number(args[++i]);
+      limit = Number.isFinite(parsed) && parsed > 0 ? Math.trunc(parsed) : 10;
+    }
     else if (a === '--file' && args[i + 1]) graphPath = path.resolve(args[++i]);
     else if (a === '-h' || a === '--help') {
       process.stdout.write('Usage: pnpm query [terms] [--lang <lang>] [--cluster <name>] [--recent <days>] [--limit <n>] [--json] [--file <graph.json>]\n');
@@ -231,5 +236,12 @@ const runCli = (): void => {
   }
 };
 
-const isMain = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+const isMain = (() => {
+  if (!process.argv[1]) return false;
+  try {
+    return fs.realpathSync(process.argv[1]) === fs.realpathSync(fileURLToPath(import.meta.url));
+  } catch {
+    return path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+  }
+})();
 if (isMain) runCli();

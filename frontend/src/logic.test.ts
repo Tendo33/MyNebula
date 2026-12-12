@@ -491,7 +491,7 @@ describe('custom select', () => {
           star_list_ids: [],
         },
       ],
-      [[1, 2, 0.85]],
+      [[1, 2, 0.85], [2, 1, 0.85]],
       [{ id: 10, name: 'AI Agents', keywords: ['mcp'], color: '#0070f3', repo_count: 2 }],
     );
     const parsed = JSON.parse(raw);

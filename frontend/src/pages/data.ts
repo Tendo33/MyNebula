@@ -257,7 +257,7 @@ export const mountData = (root: HTMLElement): (() => void) => {
         ${filtered.length ? html`<span class="stars dim small hide-sm">${icon('star')}${starsStr}</span>` : ''}
         ${activeFilters() ? html`<button class="link-btn" data-act="clear">${t('common.clear_filters')}</button>` : ''}
         ${filtered.length
-          ? html`<span class="data-export-group"><button class="btn btn-outline btn-sm data-export-btn" data-act="export-csv" title="${t('common.export_csv')}">${icon('download')}<span class="hide-sm">CSV</span></button><button class="btn btn-outline btn-sm data-export-btn" data-act="export-md" title="${t('common.export_md')}">${icon('fileText')}<span class="hide-sm">MD</span></button><button class="btn btn-outline btn-sm data-export-btn" data-act="export-canvas" title="${t('common.export_canvas')}">${icon('network')}<span class="hide-sm">Canvas</span></button></span>`
+          ? html`<span class="data-export-group"><button class="btn btn-outline btn-sm data-export-btn" data-act="export-csv" title="${t('common.export_csv')}" aria-label="${t('common.export_csv')}">${icon('download')}<span class="hide-sm">CSV</span></button><button class="btn btn-outline btn-sm data-export-btn" data-act="export-md" title="${t('common.export_md')}" aria-label="${t('common.export_md')}">${icon('fileText')}<span class="hide-sm">MD</span></button><button class="btn btn-outline btn-sm data-export-btn" data-act="export-canvas" title="${t('common.export_canvas')}" aria-label="${t('common.export_canvas')}">${icon('network')}<span class="hide-sm">Canvas</span></button></span>`
           : ''}`.value;
 
       const starLists = store.data?.star_lists ?? [];

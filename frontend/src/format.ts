@@ -212,8 +212,9 @@ export const reposToObsidianCanvas = (
     colIdx += 1;
   }
 
-  // Keep strongest edges (up to 3 per node, max 400 edges) so Obsidian Canvas stays snappy
+  // Keep strongest unique undirected edges (up to 3 per node, max 400 edges) so Obsidian Canvas stays snappy
   const deg = new Map<number, number>();
+  const seenPairs = new Set<string>();
   const sortedEdges = [...edges]
     .filter(([source, target]) => exportedIdSet.has(source) && exportedIdSet.has(target) && source !== target)
     .sort((a, b) => b[2] - a[2]);
@@ -221,9 +222,12 @@ export const reposToObsidianCanvas = (
   const canvasEdges: ObsidianCanvasEdge[] = [];
   for (const [source, target, weight] of sortedEdges) {
     if (canvasEdges.length >= 400) break;
+    const pairKey = source < target ? `${source}:${target}` : `${target}:${source}`;
+    if (seenPairs.has(pairKey)) continue;
     const da = deg.get(source) ?? 0;
     const db = deg.get(target) ?? 0;
     if (da >= 3 || db >= 3) continue;
+    seenPairs.add(pairKey);
     deg.set(source, da + 1);
     deg.set(target, db + 1);
     canvasEdges.push({
