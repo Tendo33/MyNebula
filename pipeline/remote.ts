@@ -22,7 +22,9 @@ export const pool = async <T>(items: T[], limit: number, fn: (item: T) => Promis
 // ---- Retry -----------------------------------------------------------------
 
 export const retryDelayMs = (response: Response | null, attempt: number, maxMs = 60_000): number => {
-  const fallback = Math.min(maxMs, 1000 * 2 ** Math.max(0, attempt - 1));
+  const base = Math.min(maxMs, 1000 * 2 ** Math.max(0, attempt - 1));
+  // ±15% bounded jitter prevents thundering-herd retries across concurrent workers.
+  const fallback = Math.min(maxMs, Math.max(200, Math.round(base * (0.85 + Math.random() * 0.3))));
   if (!response) return fallback;
   const retryAfter = response.headers.get('retry-after')?.trim();
   if (retryAfter) {
@@ -62,6 +64,7 @@ export const fetchRetry = async (
     try {
       response = await fetch(url, { ...init, signal: AbortSignal.timeout(timeoutMs) });
       if (!isRetryableStatus(response, allow403RateLimit) || attempt >= attempts) return response;
+      await response.body?.cancel().catch(() => {});
     } catch (err) {
       if (attempt >= attempts) throw err;
     }

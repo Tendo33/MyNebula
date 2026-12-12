@@ -376,11 +376,15 @@ export const initPalette = (): void => {
       else open?.();
       return;
     }
-    if (!isOpen) return;
+    if (!isOpen || e.isComposing) return;
     const inInput = document.activeElement instanceof HTMLInputElement && host.contains(document.activeElement);
     if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && inInput && results.length) {
       e.preventDefault();
       selected = Math.max(0, Math.min(results.length - 1, selected + (e.key === 'ArrowDown' ? 1 : -1)));
+      syncSelection();
+    } else if ((e.key === 'Home' || e.key === 'End') && inInput && results.length && !e.shiftKey) {
+      e.preventDefault();
+      selected = e.key === 'Home' ? 0 : results.length - 1;
       syncSelection();
     } else if (e.key === 'Enter' && inInput) {
       e.preventDefault();

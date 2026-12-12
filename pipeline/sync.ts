@@ -624,7 +624,26 @@ const main = async () => {
       return;
     }
     saveState(state, settings.cachePath);
-    failed = await enrich(state, settings, dirty);
+    let flushing = false;
+    const onSignal = (signal: NodeJS.Signals) => {
+      if (flushing) return;
+      flushing = true;
+      log(`Received ${signal}; flushing cache progress before exit…`);
+      try {
+        saveState(state, settings.cachePath);
+      } catch (err) {
+        console.error('Cache flush failed:', err instanceof Error ? err.message : err);
+      }
+      process.exit(signal === 'SIGINT' ? 130 : 143);
+    };
+    process.once('SIGINT', onSignal);
+    process.once('SIGTERM', onSignal);
+    try {
+      failed = await enrich(state, settings, dirty);
+    } finally {
+      process.off('SIGINT', onSignal);
+      process.off('SIGTERM', onSignal);
+    }
   } else if (dryRun) {
     const analysis = analyze(state);
     log(`Dry run export: ${analysis.repos.length} repos, ${analysis.edges.length} edges (reused=${analysis.reused}) in ${formatDuration(performance.now() - t0)}. No files written.`);

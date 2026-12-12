@@ -77,6 +77,7 @@ export const mountGraph = (root: HTMLElement): (() => void) => {
   let showList = (window.innerWidth < 1024 && roomForList) || (reducedMotion() && roomForList);
   let filtersOpen = roomForList;
   let showShortcuts = false;
+  let shortcutsPrevFocus: HTMLElement | null = null;
   let listSort: 'starred' | 'stars' | 'name' = 'starred';
   let listKey = '';
   let renderedDetailsId: number | null = null;
@@ -264,7 +265,7 @@ export const mountGraph = (root: HTMLElement): (() => void) => {
   const renderSummary = () => {
     el('[data-region="summary"]').innerHTML = html`
       <span class="muted tabular">${t('graph.showing_repos', { count: store.visibleNodes.length })}</span>
-      ${hasActiveFilters(store.filters) ? html`<button class="link-btn" data-act="clear-all">${t('common.clear_all_filters')}</button>` : ''}`.value;
+      ${hasActiveFilters(store.filters) ? html`<button type="button" class="link-btn" data-act="clear-all">${t('common.clear_all_filters')}</button>` : ''}`.value;
     renderActiveFilterBar();
     renderEmptyStage();
   };
@@ -344,16 +345,16 @@ export const mountGraph = (root: HTMLElement): (() => void) => {
     region.innerHTML = html`
       ${[...filters.clusters].sort((a, b) => a - b).map((id) => {
         const c = clusterMap.get(id);
-        return c ? html`<span class="chip chip-on stage-chip" title="${c.name}"><span class="dot" style="--dot:${c.color}"></span><span class="truncate">${c.name}</span><button class="chip-x" data-act="toggle-cluster" data-id="${id}" aria-label="${t('common.clear_filter')}">${icon('x')}</button></span>` : '';
+        return c ? html`<span class="chip chip-on stage-chip" title="${c.name}"><span class="dot" style="--dot:${c.color}"></span><span class="truncate">${c.name}</span><button type="button" class="chip-x" data-act="toggle-cluster" data-id="${id}" aria-label="${t('common.clear_filter')}">${icon('x')}</button></span>` : '';
       })}
       ${[...filters.lists].sort().map((id) => {
         const label = id === UNCATEGORIZED_LIST_ID ? t('graph.uncategorized') : (listMap.get(id)?.name ?? id);
-        return html`<span class="chip chip-on stage-chip" title="${label}">${icon('folder')}<span class="truncate">${label}</span><button class="chip-x" data-act="toggle-list" data-id="${id}" aria-label="${t('common.clear_filter')}">${icon('x')}</button></span>`;
+        return html`<span class="chip chip-on stage-chip" title="${label}">${icon('folder')}<span class="truncate">${label}</span><button type="button" class="chip-x" data-act="toggle-list" data-id="${id}" aria-label="${t('common.clear_filter')}">${icon('x')}</button></span>`;
       })}
-      ${[...filters.languages].sort().map((lang) => html`<span class="chip chip-on stage-chip">${icon('code')}${lang}<button class="chip-x" data-act="toggle-language" data-id="${lang}" aria-label="${t('common.clear_filter')}">${icon('x')}</button></span>`)}
-      ${months.from ? html`<span class="chip chip-on stage-chip">${icon('calendar')}${months.from === months.to ? months.from : `${months.from} — ${months.to}`}<button class="chip-x" data-act="timeline-clear" aria-label="${t('common.clear_filter')}">${icon('x')}</button></span>` : ''}
-      ${filters.query.trim() ? html`<span class="chip chip-on stage-chip">${icon('search')}<span class="truncate">${filters.query.trim()}</span><button class="chip-x" data-act="clear-search" aria-label="${t('common.clear_filter')}">${icon('x')}</button></span>` : ''}
-      <button class="chip stage-chip-clear" data-act="clear-all">${t('common.clear')}</button>`.value;
+      ${[...filters.languages].sort().map((lang) => html`<span class="chip chip-on stage-chip">${icon('code')}${lang}<button type="button" class="chip-x" data-act="toggle-language" data-id="${lang}" aria-label="${t('common.clear_filter')}">${icon('x')}</button></span>`)}
+      ${months.from ? html`<span class="chip chip-on stage-chip">${icon('calendar')}${months.from === months.to ? months.from : `${months.from} — ${months.to}`}<button type="button" class="chip-x" data-act="timeline-clear" aria-label="${t('common.clear_filter')}">${icon('x')}</button></span>` : ''}
+      ${filters.query.trim() ? html`<span class="chip chip-on stage-chip">${icon('search')}<span class="truncate">${filters.query.trim()}</span><button type="button" class="chip-x" data-act="clear-search" aria-label="${t('common.clear_filter')}">${icon('x')}</button></span>` : ''}
+      <button type="button" class="chip stage-chip-clear" data-act="clear-all">${t('common.clear')}</button>`.value;
     renderClusterNote();
   };
 
@@ -383,7 +384,13 @@ export const mountGraph = (root: HTMLElement): (() => void) => {
     if (!region) return;
     if (!showShortcuts) {
       region.querySelectorAll<HTMLElement>('.shortcuts-backdrop, .shortcuts-dialog').forEach((node) => exitThenRemove(node, 'is-exiting', 160));
+      const prev = shortcutsPrevFocus;
+      shortcutsPrevFocus = null;
+      if (prev && prev.isConnected) prev.focus({ preventScroll: true });
       return;
+    }
+    if (!shortcutsPrevFocus && document.activeElement instanceof HTMLElement) {
+      shortcutsPrevFocus = document.activeElement;
     }
     const rows: [string, string][] = [
       [shortcutLabel, t('graph.shortcut_palette')],
@@ -402,11 +409,12 @@ export const mountGraph = (root: HTMLElement): (() => void) => {
       <div class="shortcuts-dialog" role="dialog" aria-modal="true" aria-label="${t('graph.shortcuts_title')}">
         <div class="shortcuts-head">
           <h2>${t('graph.shortcuts_title')}</h2>
-          <button class="btn btn-ghost btn-icon btn-sm" data-act="close-shortcuts" aria-label="${t('common.close')}">${icon('x')}</button>
+          <button type="button" class="btn btn-ghost btn-icon btn-sm" data-act="close-shortcuts" aria-label="${t('common.close')}">${icon('x')}</button>
         </div>
         <dl class="shortcuts-list">${rows.map(([keys, desc]) => html`<div><dt>${desc}</dt><dd><kbd>${keys}</kbd></dd></div>`)}</dl>
         <p class="dim small shortcuts-foot">${t('graph.shortcut_dblclick')}</p>
       </div>`.value;
+    region.querySelector<HTMLElement>('[data-act="close-shortcuts"].btn')?.focus({ preventScroll: true });
   };
 
   const section = <T,>(key: string, title: string, selected: number, clearAct: string, items: T[], isSel: (item: T) => boolean, row: (item: T) => unknown) => {
