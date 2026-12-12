@@ -5,7 +5,7 @@ import { buildWeightedAdjacency, findShortestPath, pathEdgeSet } from './graph/p
 import { monthsFromTimeRange, readGraphLink, sharedViewParams, timeRangeFromMonths, writeGraphLink } from './graph/route';
 import { buildOverviewLinks, canvasTheme, classifyLink, convexHull, hexAlpha, nodeColor, nodeRadius, upgradeClusterColor, CLUSTER_PALETTE, COLORS, type FocusContext } from './graph/style';
 import { filterRepos, nextSort, pageContaining, readLanguages, readLists, readMonth, readPage, readPageSize, readSort, clusterFacetCounts, sortRepos, starMonth, writeLists } from './pages/dataQuery';
-import { formatInlineCode, highlightMatch, repoNameMarkup, reposToCsv, reposToMarkdown, stripInlineCode } from './format';
+import { formatInlineCode, highlightMatch, repoNameMarkup, reposToCsv, reposToMarkdown, reposToObsidianCanvas, stripInlineCode } from './format';
 import { loadErrorDetail } from './loadError';
 import { boundarySelectIndex, computeSelectPlacement, matchSelectTypeahead, renderSelect, stepSelectIndex, type SelectOption } from './select';
 import { buildLanguageFacets, buildTagFacets, detailTopicLabels, extractHighlightTerms, isOperatorOnlyQuery, matchesRepoSearch, normalizeTag, paletteTarget, parseStarsThreshold, rankRepoMatch } from './search';
@@ -455,5 +455,49 @@ describe('custom select', () => {
     expect(markup).toContain('aria-haspopup="listbox"');
     expect(markup).toContain('aria-expanded="false"');
     expect(markup).toContain('TypeScript &lt;5&gt;');
+  });
+
+  it('exports clusters, positioned repo cards, and strongest semantic edges to Obsidian Canvas 1.0 JSON', () => {
+    const raw = reposToObsidianCanvas(
+      [
+        {
+          id: 1,
+          name: 'to-md-mcp',
+          full_name: 'Tendo33/to-md-mcp',
+          owner: 'Tendo33',
+          html_url: 'https://github.com/Tendo33/to-md-mcp',
+          description: 'Unified MCP router',
+          language: 'JavaScript',
+          stargazers_count: 50,
+          topics: ['mcp'],
+          ai_summary: 'Unified MCP router',
+          ai_tags: ['mcp', 'obsidian'],
+          cluster_id: 10,
+          star_list_ids: [],
+        },
+        {
+          id: 2,
+          name: 'servers',
+          full_name: 'modelcontextprotocol/servers',
+          owner: 'modelcontextprotocol',
+          html_url: 'https://github.com/modelcontextprotocol/servers',
+          description: 'Reference MCP servers',
+          language: 'TypeScript',
+          stargazers_count: 42000,
+          topics: ['mcp'],
+          ai_summary: 'Reference MCP servers',
+          ai_tags: ['mcp'],
+          cluster_id: 10,
+          star_list_ids: [],
+        },
+      ],
+      [[1, 2, 0.85]],
+      [{ id: 10, name: 'AI Agents', keywords: ['mcp'], color: '#0070f3', repo_count: 2 }],
+    );
+    const parsed = JSON.parse(raw);
+    expect(parsed.nodes.some((n: { type: string; id: string }) => n.type === 'group' && n.id === 'group-10')).toBe(true);
+    expect(parsed.nodes.filter((n: { type: string }) => n.type === 'text')).toHaveLength(2);
+    expect(parsed.edges).toHaveLength(1);
+    expect(parsed.edges[0]).toMatchObject({ fromNode: 'repo-1', toNode: 'repo-2', label: '85%' });
   });
 });

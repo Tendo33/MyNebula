@@ -2,7 +2,7 @@ import { html, type Raw } from '../html';
 import { getLang, t } from '../i18n';
 import { icon } from '../icons';
 import { loadErrorDetail } from '../loadError';
-export { formatInlineCode, highlightMatch, repoNameMarkup, reposToCsv, reposToMarkdown, stripInlineCode } from '../format';
+export { formatInlineCode, highlightMatch, repoNameMarkup, reposToCsv, reposToMarkdown, reposToObsidianCanvas, stripInlineCode } from '../format';
 
 export const loadingState = (): Raw =>
   html`<div class="center-state loading-delay" role="status"><span class="spinner"></span><span class="muted">${t('common.loading')}</span></div>`;

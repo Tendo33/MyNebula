@@ -14,6 +14,7 @@
     "export_csv": "Export CSV",
     "export_json": "Export JSON",
     "export_md": "Export Markdown",
+    "export_canvas": "Export Obsidian Canvas (.canvas)",
     "filter": "Filters",
     "load_failed": "Could not load graph data. Check your connection and retry.",
     "load_failed_title": "Data unavailable",

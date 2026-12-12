@@ -14,6 +14,7 @@
     "export_csv": "导出 CSV",
     "export_json": "导出 JSON",
     "export_md": "导出 Markdown",
+    "export_canvas": "导出 Obsidian Canvas (.canvas)",
     "filter": "筛选",
     "load_failed": "无法加载图谱数据，请检查网络连接后重试。",
     "load_failed_title": "数据不可用",
