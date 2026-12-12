@@ -97,4 +97,12 @@ describe('site identity publishing', () => {
     expect(issueForStatus(422)).toBe('github');
     expect(issueForStatus(500)).toBe('github');
   });
+
+  it('rejects malformed URLs, unsafe icon schemes, and handles network failures cleanly', async () => {
+    expect(validateSiteDraft({ ...draft, url: 'https://' }, null, 'ghp_secret')?.issue).toBe('url');
+    expect(validateSiteDraft({ ...draft, url: 'https://star.example/bad url' }, null, 'ghp_secret')?.issue).toBe('url');
+    expect(validateSiteDraft({ ...draft, icon: 'javascript:alert(1)' }, null, 'ghp_secret')?.issue).toBe('icon');
+    const result = await publishSiteIdentity(draft, 'ghp_secret', null, () => Promise.reject(new TypeError('Failed to fetch')));
+    expect(result).toEqual({ ok: false, issue: 'github', status: 0 });
+  });
 });

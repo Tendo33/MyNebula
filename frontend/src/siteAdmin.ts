@@ -75,12 +75,26 @@ export const saveWriteToken = (token: string): void => {
   }
 };
 
+const isValidHttpUrl = (raw: string): boolean => {
+  if (!raw || /\s/.test(raw)) return false;
+  try {
+    const parsed = new URL(raw);
+    return (parsed.protocol === 'http:' || parsed.protocol === 'https:') && Boolean(parsed.hostname);
+  } catch {
+    return false;
+  }
+};
+
 export const validateSiteDraft = (draft: SiteDraft, file: File | null, token: string): { field: SiteField; issue: SiteIssue } | null => {
   if (!REPO.test(draft.repository.trim())) return { field: 'repository', issue: 'repository' };
   if (!draft.name.trim()) return { field: 'name', issue: 'name' };
-  if (!draft.icon.trim() && !file) return { field: 'icon', issue: 'icon' };
+  const iconValue = draft.icon.trim();
+  if (!iconValue && !file) return { field: 'icon', issue: 'icon' };
+  if (iconValue && /^[a-z][a-z0-9+.-]*:/i.test(iconValue) && !isValidHttpUrl(iconValue)) {
+    return { field: 'icon', issue: 'icon' };
+  }
   if (!HEX.test(draft.themeColor.trim())) return { field: 'themeColor', issue: 'color' };
-  if (draft.url.trim() && !/^https?:\/\//i.test(draft.url.trim())) return { field: 'url', issue: 'url' };
+  if (draft.url.trim() && !isValidHttpUrl(draft.url.trim())) return { field: 'url', issue: 'url' };
   if (file && !ICON_FILE.test(file.name)) return { field: 'iconFile', issue: 'file-type' };
   if (file && file.size > ICON_BYTES) return { field: 'iconFile', issue: 'file-size' };
   if (!token.trim()) return { field: 'token', issue: 'token' };
@@ -169,8 +183,18 @@ export const publishSiteIdentity = async (
   const repository = draft.repository.trim();
   const headers = githubHeaders(token);
 
+  const safeFetch = async (url: string, init: RequestInit): Promise<Response | null> => {
+    try {
+      const signal = typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function' ? AbortSignal.timeout(20_000) : undefined;
+      return await fetchImpl(url, signal ? { ...init, signal } : init);
+    } catch {
+      return null;
+    }
+  };
+
   const readFile = async (path: string): Promise<RemoteFile | PublishResult | null> => {
-    const response = await fetchImpl(contentsUrl(repository, path), { headers });
+    const response = await safeFetch(contentsUrl(repository, path), { headers });
+    if (!response) return { ok: false, issue: 'github', status: 0 };
     if (response.status === 404) return null;
     if (!response.ok) return { ok: false, issue: issueForStatus(response.status), status: response.status };
     const body = (await response.json()) as { sha?: unknown; content?: unknown };
@@ -179,11 +203,12 @@ export const publishSiteIdentity = async (
   };
 
   const putFile = async (path: string, content: string, message: string, sha?: string): Promise<PublishResult | null> => {
-    const response = await fetchImpl(contentsUrl(repository, path), {
+    const response = await safeFetch(contentsUrl(repository, path), {
       method: 'PUT',
       headers: { ...headers, 'Content-Type': 'application/json' },
       body: JSON.stringify({ message, content, branch: 'main', ...(sha ? { sha } : {}) }),
     });
+    if (!response) return { ok: false, issue: 'github', status: 0 };
     if (!response.ok) return { ok: false, issue: issueForStatus(response.status), status: response.status };
     return null;
   };

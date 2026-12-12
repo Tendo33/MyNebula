@@ -190,6 +190,7 @@ export class GraphCanvas {
   private resizeObserver: ResizeObserver;
   private themeObserver: MutationObserver;
   private motionQuery = window.matchMedia('(prefers-reduced-motion: reduce)');
+  private dprQuery: MediaQueryList | null = null;
   private reduceMotion = this.motionQuery.matches;
   private isDark = false;
   private theme: CanvasTheme = canvasTheme(false);
@@ -218,6 +219,7 @@ export class GraphCanvas {
     });
     this.themeObserver.observe(document.documentElement, { attributes: true, attributeFilter: ['class'] });
     this.motionQuery.addEventListener('change', this.onMotionChange);
+    this.watchDpr();
     this.resize();
     this.canvas.addEventListener('pointerdown', this.onPointerDown);
     this.canvas.addEventListener('pointermove', this.onPointerMove);
@@ -245,9 +247,23 @@ export class GraphCanvas {
     this.resizeObserver.disconnect();
     this.themeObserver.disconnect();
     this.motionQuery.removeEventListener('change', this.onMotionChange);
+    this.dprQuery?.removeEventListener('change', this.onDprChange);
+    this.dprQuery = null;
     document.removeEventListener('visibilitychange', this.onVisibility);
     this.canvas.remove();
   }
+
+  private watchDpr(): void {
+    this.dprQuery?.removeEventListener('change', this.onDprChange);
+    this.dprQuery = window.matchMedia(`(resolution: ${window.devicePixelRatio || 1}dppx)`);
+    this.dprQuery.addEventListener('change', this.onDprChange);
+  }
+
+  private onDprChange = () => {
+    if (this.destroyed) return;
+    this.watchDpr();
+    if ((window.devicePixelRatio || 1) !== this.dpr) this.resize();
+  };
 
   private onMotionChange = (e: MediaQueryListEvent) => {
     this.reduceMotion = e.matches;
