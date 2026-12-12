@@ -136,6 +136,7 @@ export class GraphCanvas {
   private nodeById = new Map<number, SimNode>();
   private links: SimLink[] = [];
   private overview = new Set<SimLink>();
+  private clusterHighways: { a: number; b: number; weight: number; count: number }[] = [];
   private clusterOf = new Map<number, number | null>();
   private clusters = new Map<number, ClusterInfo>();
   private sim: Simulation<SimNode, SimLink> | null = null;
@@ -349,6 +350,21 @@ export class GraphCanvas {
       .filter(([s, t]) => this.nodeById.has(s) && this.nodeById.has(t))
       .map(([s, t, weight]) => ({ source: this.nodeById.get(s)!, target: this.nodeById.get(t)!, sourceId: s, targetId: t, weight }));
     this.overview = buildOverviewLinks(this.links);
+    const hwMap = new Map<string, { a: number; b: number; weight: number; count: number }>();
+    for (const l of this.links) {
+      const ca = l.source.cluster_id;
+      const cb = l.target.cluster_id;
+      if (ca == null || cb == null || ca === cb) continue;
+      const lo = Math.min(ca, cb);
+      const hi = Math.max(ca, cb);
+      const k = `${lo}:${hi}`;
+      const prev = hwMap.get(k);
+      if (prev) {
+        prev.weight += l.weight;
+        prev.count += 1;
+      } else hwMap.set(k, { a: lo, b: hi, weight: l.weight, count: 1 });
+    }
+    this.clusterHighways = [...hwMap.values()].sort((x, y) => y.weight - x.weight).slice(0, 36);
     this.linkStylesReady = false;
     this.hullCache = null;
     this.userInteracted = false;
@@ -1064,12 +1080,30 @@ export class GraphCanvas {
 
     const view = this.worldView();
     const t = this.motionTime(now);
+    const driftMargin = 48 / Math.max(tf.k, 0.25);
     for (const n of this.nodes) {
-      const p = this.place(n, t);
-      n.drawX = p.x;
-      n.drawY = p.y;
+      const nx = n.x ?? 0;
+      const ny = n.y ?? 0;
+      // Skip sine-wave drift math for off-screen nodes when settled
+      if (
+        this.settled &&
+        (nx + n.radius + driftMargin < view.x0 ||
+          nx - n.radius - driftMargin > view.x1 ||
+          ny + n.radius + driftMargin < view.y0 ||
+          ny - n.radius - driftMargin > view.y1)
+      ) {
+        n.drawX = nx;
+        n.drawY = ny;
+      } else {
+        const p = this.place(n, t);
+        n.drawX = p.x;
+        n.drawY = p.y;
+      }
     }
     const anchors = pathActive ? [] : this.drawHulls(focus, tf.k);
+    if (!pathActive && focus.selectedId === undefined && tf.k < 0.65 && anchors.length >= 2) {
+      this.drawClusterHighways(anchors, focus, tf.k);
+    }
     this.drawLinks({ ...focus, showTrajectories: this.view.showTrajectories, clusterOf: this.clusterOf }, view);
     const emphasized: SimNode[] = [];
     const labelCandidates: SimNode[] = [];
@@ -1121,6 +1155,45 @@ export class GraphCanvas {
       out.push({ id: cid, name: c.name, color: c.color, hull, cx: placed.reduce((s, p) => s + p.x, 0) / placed.length, cy: placed.reduce((s, p) => s + p.y, 0) / placed.length, count: members.length });
     }
     return out;
+  }
+
+  /** Macro zoom-out LOD: curved inter-cluster highway arcs weighted by cross-domain bridge volume. */
+  private drawClusterHighways(
+    anchors: { id: number; x: number; y: number; color: string }[],
+    focus: FocusContext,
+    scale: number,
+  ): void {
+    if (!this.clusterHighways.length || !this.view.showTrajectories) return;
+    const anchorById = new Map(anchors.map((a) => [a.id, a]));
+    const fade = Math.max(0, Math.min(1, (0.65 - scale) / 0.35));
+    if (fade <= 0.02) return;
+    const focusedCluster = focusClusterId(focus);
+    const { ctx } = this;
+    ctx.save();
+    for (const hw of this.clusterHighways) {
+      const a = anchorById.get(hw.a);
+      const b = anchorById.get(hw.b);
+      if (!a || !b) continue;
+      const emphasized = focusedCluster != null && (focusedCluster === hw.a || focusedCluster === hw.b);
+      if (focusedCluster != null && !emphasized) continue;
+      const mx = (a.x + b.x) / 2;
+      const my = (a.y + b.y) / 2;
+      const dx = b.x - a.x;
+      const dy = b.y - a.y;
+      const cpx = mx - dy * 0.14;
+      const cpy = my + dx * 0.14;
+      ctx.beginPath();
+      ctx.moveTo(a.x, a.y);
+      ctx.quadraticCurveTo(cpx, cpy, b.x, b.y);
+      ctx.strokeStyle = emphasized
+        ? hexAlpha(a.color, 0.38 * fade)
+        : this.isDark
+          ? `rgba(255, 255, 255, ${(0.12 * fade).toFixed(3)})`
+          : `rgba(0, 0, 0, ${(0.1 * fade).toFixed(3)})`;
+      ctx.lineWidth = (1 + Math.min(4, Math.log1p(hw.count))) / scale;
+      ctx.stroke();
+    }
+    ctx.restore();
   }
 
   private drawHulls(focus: FocusContext, scale: number) {

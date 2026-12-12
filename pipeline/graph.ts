@@ -967,6 +967,27 @@ export const writeSite = (state: State, analysis: Analysis, outputDir: string) =
   const fixedMean = state.graph_index?.mean_f32 ? decodeF32(state.graph_index.mean_f32) : undefined;
   const annotatedEdges = annotateEdgeSignals(repos, edges, fixedMean);
 
+  // Aggregate cross-community highway edges for macro zoom-out LOD
+  const clusterEdgeMap = new Map<string, { a: number; b: number; weight: number; count: number }>();
+  for (const [s, t, w] of edges) {
+    const ca = clusterOf.get(s);
+    const cb = clusterOf.get(t);
+    if (ca === undefined || cb === undefined || ca === cb) continue;
+    const lo = Math.min(ca, cb);
+    const hi = Math.max(ca, cb);
+    const k = `${lo}:${hi}`;
+    const entry = clusterEdgeMap.get(k);
+    if (entry) {
+      entry.weight += w;
+      entry.count += 1;
+    } else {
+      clusterEdgeMap.set(k, { a: lo, b: hi, weight: w, count: 1 });
+    }
+  }
+  const clusterEdges: [number, number, number, number][] = [...clusterEdgeMap.values()]
+    .sort((x, y) => y.weight - x.weight || x.a - y.a || x.b - y.b)
+    .map((e) => [e.a, e.b, round2(e.weight), e.count]);
+
   const nodes = repos.map((r) => {
     const pos = layoutCoords[String(r.id)];
     const subId = subclusterOf.get(r.id) ?? null;
@@ -1004,6 +1025,7 @@ export const writeSite = (state: State, analysis: Analysis, outputDir: string) =
     nodes,
     edges: annotatedEdges,
     clusters,
+    ...(clusterEdges.length ? { cluster_edges: clusterEdges } : {}),
     star_lists: starLists,
     timeline: buildTimeline(repos),
   };

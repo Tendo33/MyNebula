@@ -67,6 +67,9 @@ export interface TimelinePoint {
   top_topics: string[];
 }
 
+/** [clusterA, clusterB, totalWeight, edgeCount] aggregated cross-community highway */
+export type ClusterEdge = [number, number, number, number];
+
 export interface GraphPayload {
   version: string;
   generated_at: string;
@@ -74,6 +77,7 @@ export interface GraphPayload {
   nodes: GraphNode[];
   edges: GraphEdge[];
   clusters: ClusterInfo[];
+  cluster_edges?: ClusterEdge[];
   star_lists: StarListInfo[];
   timeline: TimelinePoint[];
 }

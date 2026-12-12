@@ -259,3 +259,58 @@ export const findShortestPath = (
   weights.reverse();
   return { nodes, weights };
 };
+
+export interface DiscoveryCandidate {
+  id: number;
+  score: number;
+  via: number[];
+}
+
+/**
+ * 2-hop personalized semantic neighborhood discovery (Adamic-Adar / degree-damped
+ * random walk): surfaces kindred repositories strongly connected via shared semantic
+ * neighbors that are not already direct 1-hop edges.
+ */
+export const discoverSemanticNeighborhood = (
+  seedId: number,
+  adj: ReadonlyMap<number, readonly WeightedNeighbor[]>,
+  limit = 8,
+): DiscoveryCandidate[] => {
+  const firstHop = adj.get(seedId);
+  if (!firstHop?.length) return [];
+
+  const direct = new Set<number>([seedId]);
+  for (const nb of firstHop) direct.add(nb.id);
+
+  const acc = new Map<number, { score: number; via: { id: number; contrib: number }[] }>();
+  for (const nb of firstHop) {
+    const secondHop = adj.get(nb.id);
+    if (!secondHop?.length) continue;
+    const damp = 1 / Math.sqrt(Math.max(1, secondHop.length));
+    for (const cand of secondHop) {
+      if (direct.has(cand.id)) continue;
+      const contrib = nb.weight * cand.weight * damp;
+      let entry = acc.get(cand.id);
+      if (!entry) {
+        entry = { score: 0, via: [] };
+        acc.set(cand.id, entry);
+      }
+      entry.score += contrib;
+      entry.via.push({ id: nb.id, contrib });
+    }
+  }
+
+  return [...acc.entries()]
+    .map(([id, data]) => {
+      data.via.sort((a, b) => b.contrib - a.contrib || a.id - b.id);
+      // Small bonus for being supported by >= 2 independent intermediate neighbors
+      const multiPathBoost = data.via.length >= 2 ? 1.15 : 1;
+      return {
+        id,
+        score: Math.round(data.score * multiPathBoost * 1000) / 1000,
+        via: data.via.slice(0, 3).map((v) => v.id),
+      };
+    })
+    .sort((a, b) => b.score - a.score || b.via.length - a.via.length || a.id - b.id)
+    .slice(0, limit);
+};

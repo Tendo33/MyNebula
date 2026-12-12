@@ -4,11 +4,12 @@ import { icon } from '../icons';
 import { arrowListNav, avatarMarkup, compactCount, formatDate, formatInlineCode, formatRelativeAge, stripInlineCode } from '../pages/common';
 import { href } from '../router';
 import { detailTopicLabels } from '../search';
+import { discoverSemanticNeighborhood } from './path';
 import { store } from '../store';
 import { UNCATEGORIZED_LIST_ID, type GraphNode, type GraphPayload } from '../types';
 
-export type RelatedTab = 'similar' | 'sameTags' | 'sameLang';
-const RELATED_TABS: RelatedTab[] = ['similar', 'sameTags', 'sameLang'];
+export type RelatedTab = 'similar' | 'discover' | 'sameTags' | 'sameLang';
+const RELATED_TABS: RelatedTab[] = ['similar', 'discover', 'sameTags', 'sameLang'];
 
 export const focusRelatedTab = (root: ParentNode, tab: RelatedTab): void => {
   root.querySelector<HTMLElement>(`[data-region="details"] [data-act="related-tab"][data-tab="${tab}"]`)?.focus({ preventScroll: true });
@@ -117,7 +118,18 @@ export const relatedFor = (node: GraphNode): Record<RelatedTab, RelatedEntry[]> 
         .map((repo) => ({ repo }))
     : [];
 
-  const result = { similar, sameTags, sameLang };
+  const discover: RelatedEntry[] = discoverSemanticNeighborhood(node.id, store.weightedAdjacency, 10).flatMap(({ id, via }) => {
+    const repo = store.nodeById.get(id);
+    if (!repo) return [];
+    const viaNames = via
+      .map((vid) => store.nodeById.get(vid)?.name)
+      .filter((name): name is string => Boolean(name))
+      .slice(0, 2)
+      .join(', ');
+    return [{ repo, reason: viaNames ? t('repoDetails.reason_via', { names: viaNames }) : undefined }];
+  });
+
+  const result = { similar, discover, sameTags, sameLang };
   if (relatedCache.size >= MAX_RELATED_CACHE) {
     const oldest = relatedCache.keys().next().value;
     if (oldest !== undefined) relatedCache.delete(oldest);
@@ -181,7 +193,14 @@ export const renderDetails = (node: GraphNode, state: DetailsState): Raw => {
   const summary = (node.ai_summary || node.description || '').trim();
   const related = relatedFor(node);
   const current = related[state.relatedTab];
-  const emptyKey = state.relatedTab === 'similar' ? 'repoDetails.noSimilar' : state.relatedTab === 'sameTags' ? 'repoDetails.noSameTags' : 'repoDetails.noSameLang';
+  const emptyKey =
+    state.relatedTab === 'similar'
+      ? 'repoDetails.noSimilar'
+      : state.relatedTab === 'discover'
+        ? 'repoDetails.noDiscover'
+        : state.relatedTab === 'sameTags'
+          ? 'repoDetails.noSameTags'
+          : 'repoDetails.noSameLang';
   const toggle = (tab: RelatedTab, label: string) =>
     html`<button type="button" class="toggle-item" data-act="related-tab" data-tab="${tab}" aria-pressed="${state.relatedTab === tab}">${label}<span class="toggle-count tabular">${related[tab].length}</span></button>`;
   const starredMonth = node.starred_at?.slice(0, 7);
@@ -258,6 +277,7 @@ export const renderDetails = (node: GraphNode, state: DetailsState): Raw => {
         <h3>${t('repoDetails.relatedRepos')}</h3>
         <div class="toggle-group">
           ${toggle('similar', t('repoDetails.similar'))}
+          ${toggle('discover', t('repoDetails.discover'))}
           ${toggle('sameTags', t('repoDetails.sameTags'))}
           ${toggle('sameLang', t('repoDetails.sameLang'))}
         </div>

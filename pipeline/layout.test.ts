@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { detectSubclusters, GROUP_ALGO } from './cluster.ts';
 import { annotateEdgeSignals, ensureLayout, type Edge } from './graph.ts';
 import { computeLayout } from './layout.ts';
-import { buildWeightedAdjacency, computeBridgeRepos, findStrongestPath } from '../frontend/src/graph/path.ts';
+import { buildWeightedAdjacency, computeBridgeRepos, discoverSemanticNeighborhood, findStrongestPath } from '../frontend/src/graph/path.ts';
 import { readGraphLink, writeGraphLink } from '../frontend/src/graph/route.ts';
 import type { GraphNode } from '../frontend/src/types.ts';
 import type { Repo, State } from './sync.ts';
@@ -134,6 +134,20 @@ describe('computeBridgeRepos and findStrongestPath', () => {
 
     const path = findStrongestPath(adj, 1, 3);
     expect(path?.nodes).toEqual([1, 2, 3]);
+  });
+
+  it('discovers 2-hop kindred repositories while excluding direct 1-hop neighbors', () => {
+    // 1 connects to 2 and 3; both 2 and 3 connect to 4 (multi-path 2-hop); only 2 connects to 5
+    const adj = buildWeightedAdjacency([
+      [1, 2, 0.85],
+      [1, 3, 0.8],
+      [2, 4, 0.85],
+      [3, 4, 0.8],
+      [2, 5, 0.5],
+    ]);
+    const discovered = discoverSemanticNeighborhood(1, adj, 5);
+    expect(discovered.map((d) => d.id)).toEqual([4, 5]);
+    expect(discovered[0].via.sort()).toEqual([2, 3]);
   });
 });
 
