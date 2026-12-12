@@ -1,6 +1,8 @@
 export interface GraphLink {
   nodeId: number | null;
   clusters: number[];
+  subcluster?: string | null;
+  bridgesOnly?: boolean;
   lists: string[];
   languages: string[];
   query: string;
@@ -31,9 +33,13 @@ export const writeCsvParam = (params: URLSearchParams, plural: string, singular:
 
 export const readGraphLink = (params: URLSearchParams): GraphLink => {
   const nodeId = Number.parseInt(params.get('node') ?? '', 10);
+  const sub = params.get('sub')?.trim() || null;
+  const bridgesOnly = params.get('bridges') === '1';
   return {
     nodeId: Number.isFinite(nodeId) ? nodeId : null,
     clusters: readCsvParam(params, 'clusters', 'cluster').map((v) => Number.parseInt(v, 10)).filter(Number.isFinite),
+    ...(sub ? { subcluster: sub } : {}),
+    ...(bridgesOnly ? { bridgesOnly: true } : {}),
     lists: readCsvParam(params, 'lists', 'list'),
     languages: readCsvParam(params, 'languages', 'language'),
     query: params.get('q') ?? params.get('tag') ?? '',
@@ -43,7 +49,7 @@ export const readGraphLink = (params: URLSearchParams): GraphLink => {
   };
 };
 
-const SHARED_KEYS = ['q', 'node', 'cluster', 'clusters', 'list', 'lists', 'language', 'languages'] as const;
+const SHARED_KEYS = ['q', 'node', 'cluster', 'clusters', 'sub', 'bridges', 'list', 'lists', 'language', 'languages'] as const;
 
 export const sharedViewParams = (params: URLSearchParams): URLSearchParams => {
   const next = new URLSearchParams();
@@ -60,6 +66,8 @@ export const writeGraphLink = (link: GraphLink): URLSearchParams => {
   const clusters = [...new Set(link.clusters)].sort((a, b) => a - b);
   if (clusters.length === 1) params.set('cluster', String(clusters[0]));
   else if (clusters.length > 1) params.set('clusters', clusters.join(','));
+  if (link.subcluster) params.set('sub', link.subcluster);
+  if (link.bridgesOnly) params.set('bridges', '1');
   const lists = [...new Set(link.lists)].sort();
   if (lists.length) params.set('lists', lists.join(','));
   writeCsvParam(params, 'languages', 'language', link.languages);

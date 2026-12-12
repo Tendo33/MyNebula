@@ -1,5 +1,8 @@
 /** Shapes of the static JSON written by `pnpm sync`. List ids are GitHub list ids. */
 
+import type { EdgeSignals } from '../../shared/graph-contract';
+export type { EdgeSignals };
+
 /** Repos in no star list use this id once the owner has at least one list. */
 export const UNCATEGORIZED_LIST_ID = 'uncategorized';
 
@@ -27,13 +30,6 @@ export interface GraphNode {
   x?: number;
   y?: number;
   star_list_ids: string[];
-}
-
-export interface EdgeSignals {
-  sem?: number;
-  tag?: number;
-  list?: number;
-  lang?: number;
 }
 
 /** [source id, target id, weight] or [source id, target id, weight, signals] */

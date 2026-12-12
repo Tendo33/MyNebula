@@ -13,7 +13,7 @@ import { parseArgs } from 'node:util';
 import { gunzipSync, gzipSync } from 'node:zlib';
 
 import { deduplicateNames, detectCommunities, detectSubclusters, GROUP_ALGO, matchPrevious, tagNames, type ClusterInfo } from './cluster.ts';
-import { analyze, atomicWrite, decodeF32, encodeF32, normalizeTags, writeSite, type Analysis, type GraphIndex } from './graph.ts';
+import { analyze, atomicWrite, decodeF32, encodeF32, ensureLayout, normalizeTags, writeSite, type Analysis, type GraphIndex } from './graph.ts';
 import type { Lang } from './prompts.ts';
 import { ai, embeddingText, github, pool } from './remote.ts';
 
@@ -60,7 +60,8 @@ export interface State {
   /** `maxClusters` and the grouping algorithm used when `clusters` was last built. */
   graph_max_clusters?: number;
   graph_group_algo?: number;
-  /** Persistent offline layout coordinates (`repoId -> [x, y]`) reused across incremental syncs. */
+  /** Persistent offline layout fingerprint + coordinates (`repoId -> [x, y]`) reused across syncs. */
+  layout_key?: string;
   layout_coords?: Record<string, [number, number]>;
 }
 
@@ -463,7 +464,15 @@ export const assignClusters = async (
     }
     const [name, description, keywords] = named ?? fallback[i];
     const memberIds = membersOf[i].map((r) => r.id).sort((a, b) => a - b);
-    const subclusters = detectSubclusters(id, memberIds, analysis.edges, tagsById, langById);
+    const subclusters = detectSubclusters(
+      id,
+      memberIds,
+      analysis.edges,
+      tagsById,
+      langById,
+      5,
+      reset ? undefined : prior?.subclusters,
+    );
     entries[i] = {
       id,
       name,
@@ -665,8 +674,9 @@ const main = async () => {
   if (!reuseClusters) {
     await assignClusters(state, analysis, settings, { reset: Boolean(values.recluster), llmNames });
   }
-  // fetchStars and each enrich batch already persisted. This write is the edges and groups.
-  if (!analysis.reused || !reuseClusters) saveState(state, settings.cachePath);
+  const layoutChanged = ensureLayout(state, analysis);
+  // Persist edges, clusters, subclusters, and layout coordinates BEFORE exporting the static site.
+  if (!analysis.reused || !reuseClusters || layoutChanged) saveState(state, settings.cachePath);
   const exported = writeSite(state, analysis, settings.outputDir);
   log('Exported', exported, 'to', settings.outputDir, `(analyze ${formatDuration(analyzeMs)}, total ${formatDuration(performance.now() - t0)})`);
   if (failed) log(`${failed} repos failed to embed and will be retried next run`);

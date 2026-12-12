@@ -10,6 +10,7 @@ import {
   type SimulationNodeDatum,
 } from 'd3-force';
 
+import { LAYOUT_PHYSICS } from '../../../shared/graph-contract';
 import { avatarUrl } from '../html';
 import type { ClusterInfo, GraphEdge, GraphNode } from '../types';
 import { pathEdgeKey } from './path';
@@ -356,9 +357,9 @@ export class GraphCanvas {
     this.bursting = !hasPrecomputedLayout && !this.reduceMotion && this.nodes.length > 0;
     this.transform = { k: 1, x: this.width / 2, y: this.height / 2 };
 
-    this.sim = this.createSimulation();
     if (hasPrecomputedLayout) {
-      this.sim.stop();
+      // Genuine 0ms cold-start: defer d3-force creation until the user actually drags a node.
+      this.sim = null;
       this.settled = true;
       this.coastT0 = this.motionTime();
       this.coasting = !this.reduceMotion && this.nodes.length > 0 && !document.hidden;
@@ -367,6 +368,8 @@ export class GraphCanvas {
       this.requestDraw();
       return;
     }
+
+    this.sim = this.createSimulation();
     if (this.reduceMotion || !this.nodes.length) {
       this.sim.stop();
       for (let i = 0; i < 300; i += 1) this.sim.tick();
@@ -401,6 +404,14 @@ export class GraphCanvas {
     }
   }
 
+  private ensureSimulation(): Simulation<SimNode, SimLink> {
+    if (!this.sim) {
+      this.sim = this.createSimulation();
+      this.sim.stop();
+    }
+    return this.sim;
+  }
+
   private createSimulation(): Simulation<SimNode, SimLink> {
     const degree = new Map<number, number>();
     for (const l of this.links) {
@@ -408,20 +419,39 @@ export class GraphCanvas {
       degree.set(l.targetId, (degree.get(l.targetId) ?? 0) + 1);
     }
     const sim = forceSimulation<SimNode, SimLink>(this.nodes)
-      .alphaDecay(0.03)
+      .alphaDecay(LAYOUT_PHYSICS.alphaDecay)
       .alphaTarget(0)
-      .velocityDecay(0.4)
+      .velocityDecay(LAYOUT_PHYSICS.velocityDecay)
       .force(
         'link',
         forceLink<SimNode, SimLink>(this.links)
-          .distance((l) => 24 + (1 - l.weight) * 110 + (l.source.radius + l.target.radius) * 0.6)
-          .strength((l) => (0.3 + l.weight * 0.7) / Math.min(degree.get(l.sourceId) ?? 1, degree.get(l.targetId) ?? 1)),
+          .distance(
+            (l) =>
+              LAYOUT_PHYSICS.linkDistanceBase +
+              (1 - l.weight) * LAYOUT_PHYSICS.linkDistanceSpan +
+              (l.source.radius + l.target.radius) * LAYOUT_PHYSICS.linkRadiusScale,
+          )
+          .strength(
+            (l) =>
+              (LAYOUT_PHYSICS.linkStrengthBase + l.weight * LAYOUT_PHYSICS.linkStrengthSpan) /
+              Math.min(degree.get(l.sourceId) ?? 1, degree.get(l.targetId) ?? 1),
+          ),
       )
-      .force('charge', forceManyBody<SimNode>().strength((n) => -40 - n.radius * 3).distanceMax(420))
-      .force('collide', forceCollide<SimNode>((n) => n.radius + 2).strength(0.8).iterations(2))
-      .force('cluster', clusterCohesion(0.12))
-      .force('x', forceX<SimNode>(0).strength(0.035))
-      .force('y', forceY<SimNode>(0).strength(0.035));
+      .force(
+        'charge',
+        forceManyBody<SimNode>()
+          .strength((n) => LAYOUT_PHYSICS.chargeBase + n.radius * LAYOUT_PHYSICS.chargeRadiusFactor)
+          .distanceMax(LAYOUT_PHYSICS.chargeMaxDistance),
+      )
+      .force(
+        'collide',
+        forceCollide<SimNode>((n) => n.radius + LAYOUT_PHYSICS.collidePadding)
+          .strength(LAYOUT_PHYSICS.collideStrength)
+          .iterations(LAYOUT_PHYSICS.collideIterations),
+      )
+      .force('cluster', clusterCohesion(LAYOUT_PHYSICS.clusterCohesion))
+      .force('x', forceX<SimNode>(0).strength(LAYOUT_PHYSICS.centerStrength))
+      .force('y', forceY<SimNode>(0).strength(LAYOUT_PHYSICS.centerStrength));
     sim.on('tick', () => {
       if (sim.alpha() > 0.05 || performance.now() - this.lastDraw >= IDLE_FRAME_MS) this.requestDraw();
     });
@@ -822,8 +852,9 @@ export class GraphCanvas {
         this.bakeDrift();
         this.settled = false;
         this.hullCache = null;
-        if (this.reduceMotion) this.sim?.stop();
-        else this.sim?.alphaTarget(0.3)?.alpha(0.3)?.restart();
+        const sim = this.ensureSimulation();
+        if (this.reduceMotion) sim.stop();
+        else sim.alphaTarget(0.3).alpha(0.3).restart();
       }
       g.node.fx = x;
       g.node.fy = y;
@@ -846,10 +877,11 @@ export class GraphCanvas {
     this.canvas.style.cursor = this.hoverId != null || this.hoverClusterId != null ? 'pointer' : 'grab';
     if (g?.kind === 'drag') {
       if (g.moved && this.reduceMotion) {
-        this.sim?.stop();
-        this.sim?.alphaTarget(0.3)?.alpha(0.3);
-        for (let i = 0; i < 60; i += 1) this.sim?.tick();
-        this.sim?.alphaTarget(0);
+        const sim = this.ensureSimulation();
+        sim.stop();
+        sim.alphaTarget(0.3).alpha(0.3);
+        for (let i = 0; i < 60; i += 1) sim.tick();
+        sim.alphaTarget(0);
         this.settled = true;
         this.hullCache = null;
         this.coasting = false;

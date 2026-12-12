@@ -98,10 +98,10 @@ export const hexAlpha = (color: string, alpha: number): string =>
     ? `${color}${Math.max(0, Math.min(255, Math.round(alpha * 255))).toString(16).padStart(2, '0')}`
     : 'transparent';
 
-export const UNFOCUSED_NODE_ALPHA = 0.18;
+import { nodeRadius } from '../../../shared/graph-contract';
+export { nodeRadius };
 
-export const nodeRadius = (stars: number): number =>
-  Math.min(Math.max(Math.log10(Math.max(stars, 1) + 1) * 5, 5), 30);
+export const UNFOCUSED_NODE_ALPHA = 0.18;
 
 export interface StyleNode {
   id: number;

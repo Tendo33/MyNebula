@@ -10,6 +10,8 @@ export interface BridgeInfo {
   externalClusters: number[];
   crossEdges: number;
   crossWeight: number;
+  /** Guimera-Amaral weighted participation coefficient in [0, 1]. */
+  participation: number;
 }
 
 export interface SemanticPath {
@@ -43,8 +45,11 @@ export const buildWeightedAdjacency = (edges: readonly GraphEdge[]): Map<number,
 };
 
 /**
- * Identify cross-community bridge repositories: nodes that connect their own cluster
- * to at least 2 distinct external clusters (or >= 1 external cluster with >= 2 cross edges).
+ * Identify high-value cross-community bridge repositories using the weighted
+ * Guimera-Amaral participation coefficient:
+ *   P_i = 1 - sum_c (w_{i,c} / w_i)^2
+ * Requires connecting to >= 2 external clusters, P_i >= 0.42, and external weight
+ * ratio >= 0.25 so noisy single-weak-edge repos are excluded.
  */
 export const computeBridgeRepos = (
   nodes: readonly GraphNode[],
@@ -54,28 +59,95 @@ export const computeBridgeRepos = (
   const bridges = new Map<number, BridgeInfo>();
   for (const node of nodes) {
     if (node.cluster_id == null) continue;
+    const weightsByCluster = new Map<number, number>();
     const extWeights = new Map<number, number>();
+    let totalWeight = 0;
     let crossEdges = 0;
     let crossWeight = 0;
     for (const nb of adj.get(node.id) ?? []) {
       const nbCluster = clusterOf.get(nb.id);
-      if (nbCluster == null || nbCluster === node.cluster_id) continue;
-      crossEdges += 1;
-      crossWeight += nb.weight;
-      extWeights.set(nbCluster, (extWeights.get(nbCluster) ?? 0) + nb.weight);
+      if (nbCluster == null) continue;
+      totalWeight += nb.weight;
+      weightsByCluster.set(nbCluster, (weightsByCluster.get(nbCluster) ?? 0) + nb.weight);
+      if (nbCluster !== node.cluster_id) {
+        crossEdges += 1;
+        crossWeight += nb.weight;
+        extWeights.set(nbCluster, (extWeights.get(nbCluster) ?? 0) + nb.weight);
+      }
     }
-    if (extWeights.size >= 2) {
+    if (extWeights.size < 2 || totalWeight <= 0) continue;
+    let sumSq = 0;
+    for (const w of weightsByCluster.values()) {
+      const ratio = w / totalWeight;
+      sumSq += ratio * ratio;
+    }
+    const participation = Math.max(0, Math.min(1, 1 - sumSq));
+    const extRatio = crossWeight / totalWeight;
+    if (participation >= 0.42 && extRatio >= 0.25) {
       const externalClusters = [...extWeights.entries()]
         .sort((a, b) => b[1] - a[1] || a[0] - b[0])
         .map(([cid]) => cid);
-      bridges.set(node.id, { externalClusters, crossEdges, crossWeight });
+      bridges.set(node.id, {
+        externalClusters,
+        crossEdges,
+        crossWeight,
+        participation: Math.round(participation * 100) / 100,
+      });
     }
   }
   return bridges;
 };
 
+/** Compact binary min-heap for O((V + E) log V) Dijkstra shortest/strongest paths. */
+class MinHeap {
+  private readonly items: { id: number; c: number }[] = [];
+
+  get size(): number {
+    return this.items.length;
+  }
+
+  push(entry: { id: number; c: number }): void {
+    const arr = this.items;
+    arr.push(entry);
+    let i = arr.length - 1;
+    while (i > 0) {
+      const p = (i - 1) >> 1;
+      if (arr[p].c <= arr[i].c) break;
+      const tmp = arr[p];
+      arr[p] = arr[i];
+      arr[i] = tmp;
+      i = p;
+    }
+  }
+
+  pop(): { id: number; c: number } | undefined {
+    const arr = this.items;
+    if (!arr.length) return undefined;
+    const top = arr[0];
+    const last = arr.pop()!;
+    if (arr.length) {
+      arr[0] = last;
+      let i = 0;
+      const n = arr.length;
+      for (;;) {
+        const l = (i << 1) + 1;
+        const r = l + 1;
+        let smallest = i;
+        if (l < n && arr[l].c < arr[smallest].c) smallest = l;
+        if (r < n && arr[r].c < arr[smallest].c) smallest = r;
+        if (smallest === i) break;
+        const tmp = arr[i];
+        arr[i] = arr[smallest];
+        arr[smallest] = tmp;
+        i = smallest;
+      }
+    }
+    return top;
+  }
+}
+
 /**
- * Calibrated strongest-connection path using Dijkstra over `-ln(clamp(weight)) + hopBias`.
+ * Calibrated strongest-connection path using binary-heap Dijkstra over `-ln(clamp(weight)) + hopBias`.
  * Prefers high-weight semantic bridges over weak single-language shortcuts while staying concise.
  */
 export const findStrongestPath = (
@@ -89,18 +161,11 @@ export const findStrongestPath = (
   const cost = new Map<number, number>([[startId, 0]]);
   const parent = new Map<number, { prev: number; weight: number }>();
   const visited = new Set<number>();
-  // Simple priority array is plenty fast for graphs up to 10k nodes
-  const pq: { id: number; c: number }[] = [{ id: startId, c: 0 }];
+  const pq = new MinHeap();
+  pq.push({ id: startId, c: 0 });
 
-  while (pq.length) {
-    let bestIdx = 0;
-    for (let i = 1; i < pq.length; i += 1) {
-      if (pq[i].c < pq[bestIdx].c) bestIdx = i;
-    }
-    const cur = pq[bestIdx];
-    pq[bestIdx] = pq[pq.length - 1];
-    pq.pop();
-
+  while (pq.size) {
+    const cur = pq.pop()!;
     if (visited.has(cur.id)) continue;
     visited.add(cur.id);
     if (cur.id === targetId) break;

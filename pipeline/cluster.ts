@@ -10,8 +10,8 @@ import type { Edge } from './graph.ts';
 const MIN_GROUP_SIZE = 3;
 const RESOLUTIONS = [1.0, 0.8, 0.6, 0.45, 0.3, 0.2, 0.1, 0.05];
 const MATCH_JACCARD = 0.5;
-/** Bump when resolution, minimum size, or the id-match threshold changes. */
-export const GROUP_ALGO = 1;
+/** Bump when resolution, minimum size, subclustering, or the id-match threshold changes. */
+export const GROUP_ALGO = 2;
 
 interface CsrGraph {
   n: number;
@@ -258,7 +258,8 @@ export interface ClusterInfo {
 
 /**
  * Recursively subdivide a large macro cluster into coherent sub-communities using
- * higher-resolution Louvain on its induced subgraph.
+ * higher-resolution Louvain on its induced subgraph. Preserves subcluster IDs across
+ * syncs via Jaccard member overlap matching (`>= MATCH_JACCARD`) when `previousSubclusters` is given.
  */
 export const detectSubclusters = (
   clusterId: number,
@@ -267,6 +268,7 @@ export const detectSubclusters = (
   tagsById: ReadonlyMap<number, string[]>,
   langById: ReadonlyMap<number, string>,
   maxSubclusters = 5,
+  previousSubclusters?: readonly SubClusterInfo[],
 ): SubClusterInfo[] => {
   if (memberIds.length < 10) return [];
   const memberSet = new Set(memberIds);
@@ -314,6 +316,36 @@ export const detectSubclusters = (
     }
   }
 
+  // Match against previous subclusters by Jaccard overlap to keep subcluster IDs stable across syncs
+  const prevSubs = previousSubclusters ?? [];
+  const usedIds = new Set<string>();
+  const assignedIds: (string | null)[] = rawGroups.map(() => null);
+  const candidates: { gi: number; prevId: string; score: number }[] = [];
+  for (let gi = 0; gi < rawGroups.length; gi += 1) {
+    const g = rawGroups[gi];
+    for (const prev of prevSubs) {
+      let inter = 0;
+      for (const m of prev.members) if (g.has(m)) inter += 1;
+      const union = g.size + prev.members.length - inter;
+      const score = union ? inter / union : 0;
+      if (score >= MATCH_JACCARD) candidates.push({ gi, prevId: prev.id, score });
+    }
+  }
+  candidates.sort((a, b) => b.score - a.score || a.prevId.localeCompare(b.prevId));
+  for (const cand of candidates) {
+    if (assignedIds[cand.gi] !== null || usedIds.has(cand.prevId)) continue;
+    assignedIds[cand.gi] = cand.prevId;
+    usedIds.add(cand.prevId);
+  }
+  let nextSlot = 0;
+  for (let gi = 0; gi < assignedIds.length; gi += 1) {
+    if (assignedIds[gi] !== null) continue;
+    while (usedIds.has(`${clusterId}.${nextSlot}`)) nextSlot += 1;
+    const freshId = `${clusterId}.${nextSlot++}`;
+    assignedIds[gi] = freshId;
+    usedIds.add(freshId);
+  }
+
   const groupArrays = rawGroups.map((g) => [...g].sort((a, b) => a - b));
   const named = tagNames(
     groupArrays.map((ids) => ids.map((id) => tagsById.get(id) ?? [])),
@@ -321,7 +353,7 @@ export const detectSubclusters = (
   );
   const deduped = deduplicateNames(
     groupArrays.map((members, i) => ({
-      id: `${clusterId}.${i}`,
+      id: assignedIds[i]!,
       name: named[i][0],
       keywords: named[i][2] ?? [],
       members,

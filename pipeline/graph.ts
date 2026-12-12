@@ -4,16 +4,17 @@ import { createHash } from 'node:crypto';
 import { mkdirSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 
+import { SCORING_WEIGHTS, type EdgeSignals } from '../shared/graph-contract.ts';
 import { CLUSTER_COLORS, normalizeTag } from './synonyms.ts';
-import { computeLayout } from './layout.ts';
+import { computeLayout, computeLayoutKey } from './layout.ts';
 import type { Repo, State } from './sync.ts';
 
-export { CLUSTER_COLORS, normalizeTag };
+export { CLUSTER_COLORS, normalizeTag, type EdgeSignals };
 
-const SEMANTIC_WEIGHT = 0.65;
-const TAG_OVERLAP_WEIGHT = 0.2;
-const STAR_LIST_WEIGHT = 0.1;
-const LANGUAGE_WEIGHT = 0.05;
+const SEMANTIC_WEIGHT = SCORING_WEIGHTS.semantic;
+const TAG_OVERLAP_WEIGHT = SCORING_WEIGHTS.tag;
+const STAR_LIST_WEIGHT = SCORING_WEIGHTS.list;
+const LANGUAGE_WEIGHT = SCORING_WEIGHTS.language;
 const META_TOTAL = TAG_OVERLAP_WEIGHT + STAR_LIST_WEIGHT + LANGUAGE_WEIGHT;
 const EDGE_K = 8;
 const THRESHOLD_SAMPLE = 200;
@@ -23,12 +24,6 @@ const IVF_RERANK = 40;
 const GRAPH_ALGO = 1;
 const UNCATEGORIZED_LIST_ID = 'uncategorized';
 
-export interface EdgeSignals {
-  sem?: number;
-  tag?: number;
-  list?: number;
-  lang?: number;
-}
 export type Edge = [number, number, number];
 export type AnnotatedEdge = [number, number, number, EdgeSignals];
 export interface GraphIndex {
@@ -832,12 +827,17 @@ export const analyze = (state: State): Analysis => {
 const round2 = (v: number): number => Math.round(v * 100) / 100;
 
 /**
- * Compute explainable per-signal contributions (`sem`, `tag`, `list`, `lang`)
- * for every exported graph edge so the UI never has to guess why two repos connect.
+ * Compute explainable per-signal contributions (`sem`, `tag`, `list`, `lang`, `mode`)
+ * for every exported graph edge using the SAME `fixedMean` baseline as `linkReposIncremental`
+ * so incremental syncs never cause semantic signal drift.
  */
-export const annotateEdgeSignals = (repos: readonly Repo[], edges: readonly Edge[]): AnnotatedEdge[] => {
+export const annotateEdgeSignals = (
+  repos: readonly Repo[],
+  edges: readonly Edge[],
+  fixedMean?: Float32Array,
+): AnnotatedEdge[] => {
   if (!edges.length) return [];
-  const { dim, unit, embedded, normTagsPerRepo } = prepare(repos as Repo[]);
+  const { dim, unit, embedded, normTagsPerRepo } = prepare(repos as Repo[], fixedMean);
   const indexById = new Map<number, number>();
   const tagSets: Set<string>[] = [];
   const listSets: Set<string>[] = [];
@@ -856,8 +856,9 @@ export const annotateEdgeSignals = (repos: readonly Repo[], edges: readonly Edge
     const j = indexById.get(t);
     if (i === undefined || j === undefined) return [s, t, w, {}];
 
-    const signals: EdgeSignals = {};
-    if (dim > 0 && embedded[i] === 1 && embedded[j] === 1) {
+    const hasBothEmb = dim > 0 && embedded[i] === 1 && embedded[j] === 1;
+    const signals: EdgeSignals = { mode: hasBothEmb ? 'hybrid' : 'meta' };
+    if (hasBothEmb) {
       const sem = round2(Math.max(0, cosine(unit, dim, i, j)));
       if (sem > 0) signals.sem = sem;
     }
@@ -879,8 +880,45 @@ export const annotateEdgeSignals = (repos: readonly Repo[], edges: readonly Edge
   });
 };
 
+/**
+ * Staged incremental layout step: computes and caches `state.layout_coords` + `state.layout_key`
+ * BEFORE `saveState()`. Returns `true` iff layout was recomputed (0 ticks & 0 drift when unchanged!).
+ */
+export const ensureLayout = (state: State, analysis: Analysis): boolean => {
+  const { repos, edges } = analysis;
+  const clusterOf = new Map<number, number>();
+  for (const [cid, info] of Object.entries(state.clusters)) {
+    for (const m of info.members) clusterOf.set(m, Number(cid));
+  }
+  const layoutInputs = repos.map((r) => ({
+    id: r.id,
+    cluster_id: clusterOf.get(r.id) ?? null,
+    stargazers_count: r.stargazers_count,
+  }));
+  const key = computeLayoutKey(layoutInputs, edges);
+  const existing = state.layout_coords;
+  const allPresent = Boolean(
+    existing &&
+      layoutInputs.every((n) => {
+        const p = existing[String(n.id)];
+        return Array.isArray(p) && Number.isFinite(p[0]) && Number.isFinite(p[1]);
+      }),
+  );
+  if (state.layout_key === key && allPresent) {
+    return false;
+  }
+  const clusterIds = Object.keys(state.clusters).map(Number);
+  state.layout_coords = computeLayout(layoutInputs, edges, clusterIds, existing);
+  state.layout_key = key;
+  return true;
+};
+
 export const writeSite = (state: State, analysis: Analysis, outputDir: string) => {
   const { repos, edges } = analysis;
+  // Ensure layout coordinates exist even when writeSite() is called directly in tests
+  ensureLayout(state, analysis);
+  const layoutCoords = state.layout_coords ?? {};
+
   const clusterOf = new Map<number, number>();
   const subclusterOf = new Map<number, string>();
   for (const [cid, info] of Object.entries(state.clusters)) {
@@ -926,16 +964,8 @@ export const writeSite = (state: State, analysis: Analysis, outputDir: string) =
   const starLists = state.star_lists.map((l) => ({ ...l, repo_count: listCounts.get(l.id) ?? 0 }));
   if (starLists.length && uncategorized) starLists.push({ id: UNCATEGORIZED_LIST_ID, name: 'Uncategorized', description: null, repo_count: uncategorized });
 
-  // Compute persistent offline coordinates so the browser opens immediately without re-running physics.
-  const layoutCoords = computeLayout(
-    repos.map((r) => ({ id: r.id, cluster_id: clusterOf.get(r.id) ?? null, stargazers_count: r.stargazers_count })),
-    edges,
-    clusters.map((c) => c.id),
-    state.layout_coords,
-  );
-  state.layout_coords = layoutCoords;
-
-  const annotatedEdges = annotateEdgeSignals(repos, edges);
+  const fixedMean = state.graph_index?.mean_f32 ? decodeF32(state.graph_index.mean_f32) : undefined;
+  const annotatedEdges = annotateEdgeSignals(repos, edges, fixedMean);
 
   const nodes = repos.map((r) => {
     const pos = layoutCoords[String(r.id)];

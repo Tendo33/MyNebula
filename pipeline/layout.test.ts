@@ -1,11 +1,12 @@
 import { describe, expect, it } from 'vitest';
 
-import { detectSubclusters } from './cluster.ts';
-import { annotateEdgeSignals, type Edge } from './graph.ts';
+import { detectSubclusters, GROUP_ALGO } from './cluster.ts';
+import { annotateEdgeSignals, ensureLayout, type Edge } from './graph.ts';
 import { computeLayout } from './layout.ts';
 import { buildWeightedAdjacency, computeBridgeRepos, findStrongestPath } from '../frontend/src/graph/path.ts';
+import { readGraphLink, writeGraphLink } from '../frontend/src/graph/route.ts';
 import type { GraphNode } from '../frontend/src/types.ts';
-import type { Repo } from './sync.ts';
+import type { Repo, State } from './sync.ts';
 
 const makeRepo = (id: number, patch: Partial<Repo> = {}): Repo => ({
   id,
@@ -96,34 +97,105 @@ describe('annotateEdgeSignals', () => {
     ]);
     // Embeddings are mean-centered inside `prepare()`, so r1/r2 stays positive while orthogonal r1/r3 drops to 0.
     expect(annotated[0][3].sem).toBeGreaterThan(0.2);
+    expect(annotated[0][3].mode).toBe('hybrid');
     expect(annotated[0][3].tag).toBeGreaterThan(0);
     expect(annotated[0][3].list).toBe(1);
     expect(annotated[0][3].lang).toBe(1);
 
-    // Language-only edge has only `lang: 1`
-    expect(annotated[1][3]).toEqual({ lang: 1 });
+    // Language-only edge has `lang: 1` and `mode: 'hybrid'` (both had embeddings)
+    expect(annotated[1][3]).toEqual({ mode: 'hybrid', lang: 1 });
   });
 });
 
 describe('computeBridgeRepos and findStrongestPath', () => {
-  it('identifies cross-community bridge repos and prefers strong semantic paths over weak shortcuts', () => {
+  it('filters noisy weak connectors via participation coefficient and uses binary-heap strongest path', () => {
     const nodes: GraphNode[] = [
       { id: 1, full_name: 'a/1', name: '1', owner: 'a', html_url: '', stargazers_count: 10, cluster_id: 0, star_list_ids: [] },
       { id: 2, full_name: 'a/2', name: '2', owner: 'a', html_url: '', stargazers_count: 10, cluster_id: 1, star_list_ids: [] },
       { id: 3, full_name: 'a/3', name: '3', owner: 'a', html_url: '', stargazers_count: 10, cluster_id: 2, star_list_ids: [] },
+      { id: 4, full_name: 'a/4', name: '4', owner: 'a', html_url: '', stargazers_count: 10, cluster_id: 0, star_list_ids: [] },
     ];
-    // Weak direct edge 1-3 (0.05) vs strong 2-hop semantic bridge 1-2-3 (0.9, 0.9)
+    // Node 2 strongly bridges clusters 0 & 2 (high participation).
+    // Node 4 sits overwhelmingly inside cluster 0 (weight 3.0 to node 1) with two tiny 0.05 external edges -> NOT a bridge.
     const adj = buildWeightedAdjacency([
       [1, 3, 0.05, { lang: 1 }],
       [1, 2, 0.9, { sem: 0.92 }],
       [2, 3, 0.9, { sem: 0.91 }],
+      [4, 1, 3.0, { sem: 0.95 }],
+      [4, 2, 0.05, { lang: 1 }],
+      [4, 3, 0.05, { lang: 1 }],
     ]);
 
     const bridges = computeBridgeRepos(nodes, adj);
     expect(bridges.has(2)).toBe(true);
     expect(bridges.get(2)!.externalClusters).toEqual([0, 2]);
+    expect(bridges.get(2)!.participation).toBeGreaterThanOrEqual(0.42);
+    expect(bridges.has(4)).toBe(false);
 
     const path = findStrongestPath(adj, 1, 3);
     expect(path?.nodes).toEqual([1, 2, 3]);
+  });
+});
+
+describe('incremental DAG invariants: zero-drift layout_key, stable subcluster IDs, and URL route sync', () => {
+  it('skips layout simulation with 0 drift when inputs are unchanged and bumps GROUP_ALGO >= 2', () => {
+    expect(GROUP_ALGO).toBeGreaterThanOrEqual(2);
+    const r1 = makeRepo(1);
+    const r2 = makeRepo(2);
+    const state: State = {
+      version: 1,
+      repos: { '1': r1, '2': r2 },
+      clusters: { '0': { name: 'Core', description: null, keywords: ['ts'], members: [1, 2], named_by: 'tags' } },
+      star_lists: [],
+    };
+    const analysis = { repos: [r1, r2], edges: [[1, 2, 0.8]] as Edge[], reused: false };
+
+    const firstChanged = ensureLayout(state, analysis);
+    expect(firstChanged).toBe(true);
+    const snapshot = structuredClone(state.layout_coords);
+
+    const secondChanged = ensureLayout(state, analysis);
+    expect(secondChanged).toBe(false);
+    expect(state.layout_coords).toEqual(snapshot);
+  });
+
+  it('preserves subcluster IDs across syncs via Jaccard matching even when sizes swap', () => {
+    const ids = Array.from({ length: 12 }, (_, i) => i + 1);
+    const edges: Edge[] = [];
+    for (let i = 1; i <= 6; i += 1) for (let j = i + 1; j <= 6; j += 1) edges.push([i, j, 0.9]);
+    for (let i = 7; i <= 12; i += 1) for (let j = i + 1; j <= 12; j += 1) edges.push([i, j, 0.9]);
+    edges.push([6, 7, 0.15]);
+
+    const tags = new Map<number, string[]>(ids.map((id) => [id, id <= 6 ? ['mcp'] : ['rag']]));
+    const langs = new Map<number, string>(ids.map((id) => [id, 'TypeScript']));
+
+    const previous = [
+      { id: '0.9', name: 'MCP', keywords: ['mcp'], members: [1, 2, 3, 4, 5, 6] },
+      { id: '0.4', name: 'RAG', keywords: ['rag'], members: [7, 8, 9, 10, 11, 12] },
+    ];
+    const next = detectSubclusters(0, ids, edges, tags, langs, 5, previous);
+    const byMember1 = next.find((s) => s.members.includes(1));
+    const byMember7 = next.find((s) => s.members.includes(7));
+    expect(byMember1?.id).toBe('0.9');
+    expect(byMember7?.id).toBe('0.4');
+  });
+
+  it('round-trips subcluster and bridgesOnly in GraphLink URL params', () => {
+    const params = writeGraphLink({
+      nodeId: 42,
+      clusters: [2],
+      subcluster: '2.1',
+      bridgesOnly: true,
+      lists: [],
+      languages: [],
+      query: '',
+      from: null,
+      to: null,
+    });
+    expect(params.get('sub')).toBe('2.1');
+    expect(params.get('bridges')).toBe('1');
+    const parsed = readGraphLink(params);
+    expect(parsed.subcluster).toBe('2.1');
+    expect(parsed.bridgesOnly).toBe(true);
   });
 });

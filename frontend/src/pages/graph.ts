@@ -35,8 +35,17 @@ const applyRoute = (route: Route): [number, number] | null => {
   const link = readGraphLink(route.params);
   const knownLists = new Set(data.star_lists.map((l) => l.id));
   const knownLangs = new Set(data.nodes.flatMap((n) => (n.language ? [n.language] : [])));
+  const validClusters = link.clusters.filter((id) => data.clusters.some((c) => c.id === id));
+  const validSub =
+    link.subcluster &&
+    validClusters.length === 1 &&
+    data.clusters.some((c) => c.id === validClusters[0] && c.subclusters?.some((s) => s.id === link.subcluster))
+      ? link.subcluster
+      : null;
   store.setFilters({
-    clusters: new Set(link.clusters.filter((id) => data.clusters.some((c) => c.id === id))),
+    clusters: new Set(validClusters),
+    subcluster: validSub,
+    bridgesOnly: Boolean(link.bridgesOnly),
     lists: new Set(link.lists.filter((id) => knownLists.has(id))),
     languages: new Set(link.languages.filter((l) => knownLangs.has(l))),
     query: link.query,
@@ -54,6 +63,8 @@ const writeRoute = (pathPair: [number, number] | null = null) => {
     writeGraphLink({
       nodeId: store.selectedId,
       clusters: [...filters.clusters],
+      subcluster: filters.subcluster ?? null,
+      bridgesOnly: Boolean(filters.bridgesOnly),
       lists: [...filters.lists],
       languages: [...filters.languages],
       query: filters.query,
@@ -93,7 +104,15 @@ export const mountGraph = (root: HTMLElement): (() => void) => {
 
   const activeFilterCount = () => {
     const f = store.filters;
-    return f.clusters.size + f.lists.size + f.languages.size + (f.query.trim() ? 1 : 0) + (f.timeRange ? 1 : 0);
+    return (
+      f.clusters.size +
+      (f.subcluster ? 1 : 0) +
+      (f.bridgesOnly ? 1 : 0) +
+      f.lists.size +
+      f.languages.size +
+      (f.query.trim() ? 1 : 0) +
+      (f.timeRange ? 1 : 0)
+    );
   };
 
   const syncTitle = () => {
@@ -474,7 +493,7 @@ export const mountGraph = (root: HTMLElement): (() => void) => {
     el('[data-region="panels"]').innerHTML = html`
       ${clusters.length ? section('clusters', t('graph.clusters'), filters.clusters.size + (filters.bridgesOnly ? 1 : 0), 'clear-clusters', clusters, ({ cluster }) => filters.clusters.has(cluster.id), ({ cluster, count }) => {
         const subs = activeSingleCluster === cluster.id && cluster.subclusters?.length ? cluster.subclusters : [];
-        return html`<button type="button" class="facet" data-act="toggle-cluster" data-id="${cluster.id}" aria-pressed="${filters.clusters.has(cluster.id)}" title="${cluster.keywords.join(' · ')}"><span class="dot" style="--dot:${cluster.color}"></span><span class="truncate">${cluster.name}</span><span class="facet-count tabular">${count}</span></button>${subs.map((sub) => html`<button type="button" class="facet facet-sub" data-act="toggle-subcluster" data-id="${sub.id}" aria-pressed="${filters.subcluster === sub.id}" title="${sub.keywords.join(' · ')}"><span class="truncate">${sub.name}</span><span class="facet-count tabular">${subCounts.get(sub.id) ?? sub.repo_count}</span></button>`)}`;
+        return html`<button type="button" class="facet" data-act="toggle-cluster" data-id="${cluster.id}" aria-pressed="${filters.clusters.has(cluster.id)}" title="${cluster.keywords.join(' · ')}"><span class="dot" style="--dot:${cluster.color}"></span><span class="truncate">${cluster.name}</span><span class="facet-count tabular">${count}</span></button>${subs.map((sub) => html`<button type="button" class="facet facet-sub" data-act="toggle-subcluster" data-id="${sub.id}" aria-pressed="${filters.subcluster === sub.id}" title="${sub.keywords.join(' · ')}"><span class="truncate">${sub.name}</span><span class="facet-count tabular">${subCounts.get(sub.id) ?? 0}</span></button>`)}`;
       }) : ''}
       ${bridgeCount > 0 ? html`<div class="rail-rows"><button type="button" class="facet facet-bridge" data-act="toggle-bridges" aria-pressed="${Boolean(filters.bridgesOnly)}">${icon('route')}<span class="truncate">${t('graph.bridges')}</span><span class="facet-count tabular">${bridgeCount}</span></button></div>` : ''}
       ${lists.length ? section('lists', t('graph.my_lists'), filters.lists.size, 'clear-lists', lists, ({ list }) => filters.lists.has(list.id), ({ list, count }) => html`<button type="button" class="facet" data-act="toggle-list" data-id="${list.id}" aria-pressed="${filters.lists.has(list.id)}" title="${list.description ?? ''}">${icon('folder')}<span class="truncate">${list.id === UNCATEGORIZED_LIST_ID ? t('graph.uncategorized') : list.name}</span><span class="facet-count tabular">${count}</span></button>`) : ''}

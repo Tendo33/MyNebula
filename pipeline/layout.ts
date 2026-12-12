@@ -8,6 +8,7 @@
  *   while newly starred repos relax smoothly from their neighbours' centroid.
  */
 
+import { createHash } from 'node:crypto';
 import {
   forceCollide,
   forceLink,
@@ -19,6 +20,7 @@ import {
   type SimulationNodeDatum,
 } from 'd3-force';
 
+import { LAYOUT_ALGO_VERSION, LAYOUT_PHYSICS, nodeRadius } from '../shared/graph-contract.ts';
 import type { Edge } from './graph.ts';
 
 export interface LayoutNodeInput {
@@ -48,7 +50,20 @@ const hash01 = (n: number, salt: number): number => {
   return x - Math.floor(x);
 };
 
-const nodeRadius = (stars: number): number => Math.min(26, 7 + Math.log10(Math.max(1, stars) + 1) * 4);
+/** Deterministic fingerprint of layout inputs (algo version, node radii/clusters, and edges). */
+export const computeLayoutKey = (nodes: readonly LayoutNodeInput[], edges: readonly Edge[]): string => {
+  const hash = createHash('sha256');
+  hash.update(`layout:v${LAYOUT_ALGO_VERSION}`);
+  const sortedNodes = [...nodes].sort((a, b) => a.id - b.id);
+  for (const n of sortedNodes) {
+    hash.update(`\nN:${n.id}:${n.cluster_id ?? 'x'}:${Math.round(nodeRadius(n.stargazers_count) * 10)}`);
+  }
+  const sortedEdges = [...edges].sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  for (const [s, t, w] of sortedEdges) {
+    hash.update(`\nE:${s}:${t}:${Math.round(w * 1000)}`);
+  }
+  return hash.digest('hex');
+};
 
 const clusterCohesion = (strength: number) => {
   let nodes: SimNode[] = [];
@@ -186,20 +201,39 @@ export const computeLayout = (
 
   const sim = forceSimulation<SimNode, SimLink>(simNodes)
     .alpha(warmStart ? 0.35 : 1)
-    .alphaDecay(0.03)
+    .alphaDecay(LAYOUT_PHYSICS.alphaDecay)
     .alphaTarget(0)
-    .velocityDecay(0.4)
+    .velocityDecay(LAYOUT_PHYSICS.velocityDecay)
     .force(
       'link',
       forceLink<SimNode, SimLink>(simLinks)
-        .distance((l) => 24 + (1 - l.weight) * 110 + (l.source.radius + l.target.radius) * 0.6)
-        .strength((l) => (0.3 + l.weight * 0.7) / Math.min(degree.get(l.sourceId) ?? 1, degree.get(l.targetId) ?? 1)),
+        .distance(
+          (l) =>
+            LAYOUT_PHYSICS.linkDistanceBase +
+            (1 - l.weight) * LAYOUT_PHYSICS.linkDistanceSpan +
+            (l.source.radius + l.target.radius) * LAYOUT_PHYSICS.linkRadiusScale,
+        )
+        .strength(
+          (l) =>
+            (LAYOUT_PHYSICS.linkStrengthBase + l.weight * LAYOUT_PHYSICS.linkStrengthSpan) /
+            Math.min(degree.get(l.sourceId) ?? 1, degree.get(l.targetId) ?? 1),
+        ),
     )
-    .force('charge', forceManyBody<SimNode>().strength((n) => -40 - n.radius * 3).distanceMax(420))
-    .force('collide', forceCollide<SimNode>((n) => n.radius + 2).strength(0.8).iterations(2))
-    .force('cluster', clusterCohesion(0.12))
-    .force('x', forceX<SimNode>(0).strength(0.035))
-    .force('y', forceY<SimNode>(0).strength(0.035))
+    .force(
+      'charge',
+      forceManyBody<SimNode>()
+        .strength((n) => LAYOUT_PHYSICS.chargeBase + n.radius * LAYOUT_PHYSICS.chargeRadiusFactor)
+        .distanceMax(LAYOUT_PHYSICS.chargeMaxDistance),
+    )
+    .force(
+      'collide',
+      forceCollide<SimNode>((n) => n.radius + LAYOUT_PHYSICS.collidePadding)
+        .strength(LAYOUT_PHYSICS.collideStrength)
+        .iterations(LAYOUT_PHYSICS.collideIterations),
+    )
+    .force('cluster', clusterCohesion(LAYOUT_PHYSICS.clusterCohesion))
+    .force('x', forceX<SimNode>(0).strength(LAYOUT_PHYSICS.centerStrength))
+    .force('y', forceY<SimNode>(0).strength(LAYOUT_PHYSICS.centerStrength))
     .stop();
 
   for (let i = 0; i < ticks; i += 1) sim.tick();
