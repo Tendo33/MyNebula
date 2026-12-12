@@ -10,8 +10,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [2.9.0] - 2026-12-12
 
 ### Added
-- **Obsidian JSON Canvas (`.canvas`) Export**: export filtered repositories, cluster groups, and strongest semantic edges from the Data view as a standard JSON Canvas 1.0 document ready to drop straight into an Obsidian Vault (`reposToObsidianCanvas`).
+- **Obsidian JSON Canvas (`.canvas`) Export**: export filtered repositories, cluster groups, and strongest semantic edges from the Data view, Settings page, and Command Palette (`Cmd/Ctrl+K`) as a standard JSON Canvas 1.0 document (`reposToObsidianCanvas`), plus a quick "Filter recent stars (last 3 months)" palette action.
 - **Zero-dependency Local Stars Query CLI (`pnpm query`)**: search local `graph.json` by keyword, language, cluster, or `--recent <days>` window and inspect top 1-hop semantic neighbors directly from the terminal or AI agents (`--json`).
+
+### Improved
+- **Pipeline resilience & UI accessibility**: jittered retry backoff with body-stream cleanup (`pipeline/remote.ts`), `SIGINT`/`SIGTERM` cache flush during enrichment (`pipeline/sync.ts`), IME composition guard in the Command Palette, and modal focus management for the `?` shortcuts dialog.
 
 ## [2.8.0] - 2026-12-12
 

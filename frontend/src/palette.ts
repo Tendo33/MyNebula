@@ -382,10 +382,6 @@ export const initPalette = (): void => {
       e.preventDefault();
       selected = Math.max(0, Math.min(results.length - 1, selected + (e.key === 'ArrowDown' ? 1 : -1)));
       syncSelection();
-    } else if ((e.key === 'Home' || e.key === 'End') && inInput && results.length && !e.shiftKey) {
-      e.preventDefault();
-      selected = e.key === 'Home' ? 0 : results.length - 1;
-      syncSelection();
     } else if (e.key === 'Enter' && inInput) {
       e.preventDefault();
       if (results[selected]) choose(results[selected]);
