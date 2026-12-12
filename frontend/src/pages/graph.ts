@@ -216,6 +216,7 @@ export const mountGraph = (root: HTMLElement): (() => void) => {
         <div data-region="hover"></div>
         <div data-region="list"></div>
         <div data-region="shortcuts"></div>
+        <div class="sr-only" data-region="sr-status" aria-live="polite" aria-atomic="true"></div>
       </div>
       <section class="graph-details" data-region="details" aria-label="${t('common.overview')}"></section>
     </div>`.value;
@@ -644,6 +645,11 @@ export const mountGraph = (root: HTMLElement): (() => void) => {
       renderDetailsRegion();
       renderPathBar();
       syncTitle();
+      const srStatus = root.querySelector<HTMLElement>('[data-region="sr-status"]');
+      if (srStatus) {
+        const selected = store.selectedId != null ? store.nodeById.get(store.selectedId) : null;
+        srStatus.textContent = selected ? `${selected.full_name} (${selected.stargazers_count}★)` : '';
+      }
       if (fromRelated && store.selectedId != null) focusRelatedItem(root);
       if (store.selectedId != null && !activePath) canvas.focusNode(store.selectedId);
       updateCanvas();

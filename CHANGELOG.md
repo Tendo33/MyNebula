@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.8.0] - 2026-12-12
+
+### Added
+- **Semantic Path Finder**: inspect the shortest weighted semantic connection between any two starred repositories with deep-link URL restoration and highlighted path overlays.
+- **Power search & exports**: operator-aware search syntax, Markdown table export in Data view, high-resolution PNG snapshot export in Graph view, and Geist custom listbox selects replacing native `<select>` elements.
+- **Screen-reader live region**: visually hidden `aria-live="polite"` announcement when stepping through or selecting repositories on the graph canvas.
+
+### Changed
+- **Frontend asset & Canvas 2D performance**:
+  - Resized `frontend/public/logo.png` from `1300×1300` (656 KB) to `256×256` (57.5 KB, **91% smaller**), cutting first-load transfer size dramatically.
+  - Added a zero-dependency uniform `SpatialGrid` index (`frontend/src/graph/spatial.ts`) for O(1) average-case pointer hit-testing on dense star graphs (`N ≥ 64`).
+  - Added a zoom-invariant label width cache (`measureLabelWidth`) so zooming and panning avoid repeated `ctx.measureText` calls.
+  - Replaced live `ctx.shadowBlur` on cluster pills with a zero-blur translucent drop layer for smoother frame pacing.
+
 ## [2.7.0] - 2026-12-07
 
 ### Added

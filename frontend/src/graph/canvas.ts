@@ -13,6 +13,7 @@ import {
 import { avatarUrl } from '../html';
 import type { ClusterInfo, GraphEdge, GraphNode } from '../types';
 import { pathEdgeKey } from './path';
+import { SpatialGrid } from './spatial';
 import {
   COLORS,
   LINK_WIDTH,
@@ -147,6 +148,10 @@ export class GraphCanvas {
   private linkStylesReady = false;
   private paintedLinks: SimLink[] = [];
   private hullCache: { id: number; name: string; color: string; hull: { x: number; y: number }[]; cx: number; cy: number; count: number }[] | null = null;
+  private spatial = new SpatialGrid<SimNode>(80);
+  private spatialSeq = -1;
+  private drawSeq = 0;
+  private textWidths = new Map<string, number>();
   private settled = false;
   private coasting = false;
   private coastT0 = 0;
@@ -703,6 +708,18 @@ export class GraphCanvas {
 
   private hitTest(x: number, y: number): SimNode | null {
     const pad = Math.min(14, Math.max(3, 6 / Math.max(this.transform.k, 0.05)));
+    if (this.nodes.length >= 64) {
+      if (this.spatialSeq !== this.drawSeq) {
+        this.spatial.rebuild(this.nodes, (n) => this.place(n));
+        this.spatialSeq = this.drawSeq;
+      }
+      return this.spatial.findNearest(
+        x,
+        y,
+        pad,
+        (n) => this.view.visible.has(n.id) || n.id === this.view.selectedId || Boolean(this.view.pathNodes?.has(n.id)),
+      );
+    }
     let best: SimNode | null = null;
     let bestDistSq = Infinity;
     for (let i = this.nodes.length - 1; i >= 0; i -= 1) {
@@ -885,6 +902,7 @@ export class GraphCanvas {
     }
     const dt = this.lastDraw ? Math.max(0.001, (now - this.lastDraw) / 1000) : 1 / 60;
     this.lastDraw = now;
+    this.drawSeq += 1;
 
     if (this.animation) {
       const { from, to, start, duration } = this.animation;
@@ -1053,33 +1071,43 @@ export class GraphCanvas {
     return anchors;
   }
 
+  private measureLabelWidth(weight: 500 | 600, fontSize: number, text: string): number {
+    const key = `${weight}|${text}`;
+    let baseWidth = this.textWidths.get(key);
+    if (baseWidth === undefined) {
+      if (this.textWidths.size > 4000) this.textWidths.clear();
+      const prevFont = this.ctx.font;
+      this.ctx.font = `${weight} 12px ${FONT}`;
+      baseWidth = this.ctx.measureText(text).width;
+      this.ctx.font = prevFont;
+      this.textWidths.set(key, baseWidth);
+    }
+    return baseWidth * (fontSize / 12);
+  }
+
   private drawPill(x: number, y: number, w: number, h: number, r: number, fill: string, stroke: string, lineWidth: number, shadow = false): void {
     const { ctx } = this;
     const rad = Math.min(r, w / 2, h / 2);
-    const trace = () => {
+    const trace = (ox = 0, oy = 0) => {
+      const px = x + ox;
+      const py = y + oy;
       ctx.beginPath();
-      ctx.moveTo(x + rad, y);
-      ctx.arcTo(x + w, y, x + w, y + h, rad);
-      ctx.arcTo(x + w, y + h, x, y + h, rad);
-      ctx.arcTo(x, y + h, x, y, rad);
-      ctx.arcTo(x, y, x + w, y, rad);
+      ctx.moveTo(px + rad, py);
+      ctx.arcTo(px + w, py, px + w, py + h, rad);
+      ctx.arcTo(px + w, py + h, px, py + h, rad);
+      ctx.arcTo(px, py + h, px, py, rad);
+      ctx.arcTo(px, py, px + w, py, rad);
       ctx.closePath();
     };
     if (shadow) {
-      ctx.save();
-      ctx.shadowColor = this.isDark ? 'rgba(0, 0, 0, 0.55)' : 'rgba(0, 0, 0, 0.12)';
-      ctx.shadowBlur = 8;
-      ctx.shadowOffsetY = 2;
-      trace();
-      ctx.fillStyle = fill;
-      ctx.fill();
-      ctx.restore();
-    } else {
-      trace();
-      ctx.fillStyle = fill;
+      // Zero-blur crisp drop layer avoids expensive per-pill Canvas 2D shadowBlur stalls
+      trace(0, lineWidth * 1.5);
+      ctx.fillStyle = this.isDark ? 'rgba(0, 0, 0, 0.36)' : 'rgba(15, 23, 42, 0.08)';
       ctx.fill();
     }
     trace();
+    ctx.fillStyle = fill;
+    ctx.fill();
     ctx.strokeStyle = stroke;
     ctx.lineWidth = lineWidth;
     ctx.stroke();
@@ -1112,7 +1140,7 @@ export class GraphCanvas {
     ctx.textAlign = 'left';
     for (const a of ordered) {
       const label = a.name.length > maxChars ? `${a.name.slice(0, maxChars - 1)}…` : a.name;
-      const boxW = padX * 2 + dotR * 2 + gap + ctx.measureText(label).width;
+      const boxW = padX * 2 + dotR * 2 + gap + this.measureLabelWidth(500, fontPx, label);
       const boxH = fontPx + padY * 2;
       const x0 = a.x - boxW / 2;
       const y0 = a.y - boxH / 2;
@@ -1153,8 +1181,9 @@ export class GraphCanvas {
       const x = n.drawX!;
       const y = n.drawY!;
       if (!this.onScreen(x, y, n.radius + fontSize * 8, view)) continue;
-      ctx.font = `${primary ? 600 : 500} ${fontSize}px ${FONT}`;
-      const boxW = ctx.measureText(n.name).width + padX * 2;
+      const weight = primary ? 600 : 500;
+      ctx.font = `${weight} ${fontSize}px ${FONT}`;
+      const boxW = this.measureLabelWidth(weight, fontSize, n.name) + padX * 2;
       const boxH = fontSize + padY * 2;
       const bx = x - boxW / 2;
       const by = y + n.radius * n.scalePop + 4 / scale;

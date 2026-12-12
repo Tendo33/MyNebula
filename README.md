@@ -7,7 +7,7 @@
 <h3>Your GitHub stars as a living semantic graph — explore by connection instead of scrolling a list.</h3>
 
 <p>
-  <a href="CHANGELOG.md"><img src="https://img.shields.io/badge/Release-v2.6.0-A855F7?style=flat&labelColor=0D1117" alt="Release v2.6.0" /></a>
+  <a href="CHANGELOG.md"><img src="https://img.shields.io/badge/Release-v2.8.0-A855F7?style=flat&labelColor=0D1117" alt="Release v2.8.0" /></a>
   <img src="https://img.shields.io/badge/Node-24%2B-1F2937?style=flat&labelColor=0D1117&logo=nodedotjs&logoColor=E5E7EB" alt="Node 24+" />
   <img src="https://img.shields.io/badge/Graph-d3--force-1F2937?style=flat&labelColor=0D1117&logo=d3dotjs&logoColor=E5E7EB" alt="d3-force" />
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-1F2937?style=flat&labelColor=0D1117" alt="License: MIT" /></a>
