@@ -75,13 +75,21 @@ export const relatedFor = (node: GraphNode): Record<RelatedTab, RelatedEntry[]> 
   const nodeTags = store.normalizedTagsByNode.get(node.id) ?? emptySet;
   const lists = new Set(node.star_list_ids.filter((lid) => lid !== UNCATEGORIZED_LIST_ID));
 
-  const similar: RelatedEntry[] = (store.weightedAdjacency.get(node.id) ?? []).flatMap(({ id, weight: score }) => {
+  const similar: RelatedEntry[] = (store.weightedAdjacency.get(node.id) ?? []).flatMap(({ id, weight: score, signals }) => {
     const repo = store.nodeById.get(id);
     if (!repo) return [];
     const otherTags = store.normalizedTagsByNode.get(repo.id) ?? emptySet;
     const shared = [...otherTags].filter((tag) => nodeTags.has(tag)).slice(0, 2).join(', ');
-    const sameList = repo.star_list_ids.some((lid) => lists.has(lid));
+    const sameList = signals ? Boolean(signals.list) : repo.star_list_ids.some((lid) => lists.has(lid));
     const pct = Math.max(1, Math.min(99, Math.round(score * 100)));
+    if (signals) {
+      const parts: string[] = [];
+      if (signals.sem && signals.sem > 0) parts.push(t('repoDetails.reason_semantic_signal', { pct: Math.round(signals.sem * 100) }));
+      if (shared) parts.push(shared);
+      if (sameList) parts.push(t('repoDetails.reason_list'));
+      if (!parts.length && signals.lang) parts.push(t('repoDetails.reason_lang_only'));
+      return [{ repo, reason: parts.join(' · ') || t('repoDetails.reason_semantic', { pct }) }];
+    }
     const meta = [shared, sameList ? t('repoDetails.reason_list') : ''].filter(Boolean).join(' · ');
     return [{ repo, reason: meta || t('repoDetails.reason_semantic', { pct }) }];
   });
@@ -161,6 +169,13 @@ export interface DetailsState {
 export const renderDetails = (node: GraphNode, state: DetailsState): Raw => {
   const lists = (store.data?.star_lists ?? []).filter((l) => l.id !== UNCATEGORIZED_LIST_ID && node.star_list_ids.includes(l.id));
   const cluster = store.data?.clusters.find((c) => c.id === node.cluster_id);
+  const bridge = store.bridgeByNode.get(node.id);
+  const bridgedClusters = bridge
+    ? bridge.externalClusters
+        .map((cid) => store.data?.clusters.find((c) => c.id === cid))
+        .filter((c): c is NonNullable<typeof c> => Boolean(c))
+        .slice(0, 3)
+    : [];
   const topics = detailTopicLabels(node.topics ?? [], node.ai_tags ?? []);
   const selectedTopic = state.topic?.trim().toLowerCase() ?? '';
   const summary = (node.ai_summary || node.description || '').trim();
@@ -200,7 +215,8 @@ export const renderDetails = (node: GraphNode, state: DetailsState): Raw => {
       <dl class="facts">
         <div><dt>${t('repoDetails.stars')}</dt><dd class="tabular">${node.stargazers_count.toLocaleString()}</dd></div>
         ${node.language ? html`<div><dt>${t('data.language')}</dt><dd><button class="cluster-tag" data-act="language" data-id="${node.language}" aria-pressed="${state.languages?.has(node.language) ?? false}" title="${t('search.filter_by_language', { language: node.language })}">${node.language}</button></dd></div>` : ''}
-        ${cluster ? html`<div><dt>${t('data.cluster')}</dt><dd><button class="cluster-tag" data-act="cluster" data-id="${cluster.id}" aria-pressed="${state.clusters?.has(cluster.id) ?? false}" title="${t('search.filter_by_cluster', { cluster: cluster.name })}"><span class="dot" style="--dot:${cluster.color}"></span><span class="truncate">${cluster.name}</span></button></dd></div>` : ''}
+        ${cluster ? html`<div><dt>${t('data.cluster')}</dt><dd><button type="button" class="cluster-tag" data-act="cluster" data-id="${cluster.id}" aria-pressed="${state.clusters?.has(cluster.id) ?? false}" title="${t('search.filter_by_cluster', { cluster: cluster.name })}"><span class="dot" style="--dot:${cluster.color}"></span><span class="truncate">${cluster.name}</span></button></dd></div>` : ''}
+        ${bridgedClusters.length ? html`<div><dt>${t('repoDetails.bridges')}</dt><dd>${bridgedClusters.map((bc) => html`<button type="button" class="cluster-tag" data-act="cluster" data-id="${bc.id}" aria-pressed="${state.clusters?.has(bc.id) ?? false}" title="${t('search.filter_by_cluster', { cluster: bc.name })}"><span class="dot" style="--dot:${bc.color}"></span><span class="truncate">${bc.name}</span></button>`)}</dd></div>` : ''}
         ${lists.length
           ? html`<div><dt>${t('graph.my_lists')}</dt><dd>${
               state.lists

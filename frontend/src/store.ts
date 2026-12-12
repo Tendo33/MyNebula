@@ -1,7 +1,7 @@
 import type { GraphNode, GraphPayload, StarListInfo } from './types';
 import { UNCATEGORIZED_LIST_ID } from './types';
 import { buildAdjacency, emptyFilters, filterNodes, type Filters } from './filters';
-import { buildWeightedAdjacency, type WeightedNeighbor } from './graph/path';
+import { buildWeightedAdjacency, computeBridgeRepos, type BridgeInfo, type WeightedNeighbor } from './graph/path';
 import { upgradeClusterColor } from './graph/style';
 import { buildRepoSearchText, normalizeTag } from './search';
 
@@ -66,6 +66,8 @@ class Store {
   nodeById = new Map<number, GraphNode>();
   adjacency = new Map<number, Set<number>>();
   weightedAdjacency = new Map<number, WeightedNeighbor[]>();
+  bridgeByNode = new Map<number, BridgeInfo>();
+  bridgeIds = new Set<number>();
   normalizedTagsByNode = new Map<number, ReadonlySet<string>>();
   nodesByLanguage = new Map<string, GraphNode[]>();
   private searchText = new Map<number, string>();
@@ -119,6 +121,8 @@ class Store {
     this.nodeById = new Map(nodes.map((node) => [node.id, node]));
     this.adjacency = buildAdjacency(this.data?.edges ?? []);
     this.weightedAdjacency = buildWeightedAdjacency(this.data?.edges ?? []);
+    this.bridgeByNode = computeBridgeRepos(nodes, this.weightedAdjacency);
+    this.bridgeIds = new Set(this.bridgeByNode.keys());
     this.normalizedTagsByNode = new Map(
       nodes.map((node) => [node.id, new Set([...(node.ai_tags ?? []), ...(node.topics ?? [])].map(normalizeTag).filter(Boolean))]),
     );
@@ -149,7 +153,7 @@ class Store {
     if (!this.data) return [];
     const cache = this.visibleCache;
     if (cache && cache.filters === this.filters && cache.data === this.data) return cache.nodes;
-    const nodes = filterNodes(this.data.nodes, this.data.timeline, this.filters, this.searchText);
+    const nodes = filterNodes(this.data.nodes, this.data.timeline, this.filters, this.searchText, this.bridgeIds);
     this.visibleCache = { filters: this.filters, data: this.data, nodes };
     return nodes;
   }
@@ -174,7 +178,8 @@ class Store {
     const next = new Set(this.filters[key] as Set<unknown>);
     if (next.has(value)) next.delete(value);
     else next.add(value);
-    this.setFilters({ [key]: next } as Partial<Filters>);
+    const extra: Partial<Filters> = key === 'clusters' ? { subcluster: null } : {};
+    this.setFilters({ [key]: next, ...extra } as Partial<Filters>);
   }
 
   clearFilters(): void {

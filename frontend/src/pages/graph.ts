@@ -1,7 +1,7 @@
 import { facetNodes, hasActiveFilters, timelineFacets } from '../filters';
 import { GraphCanvas } from '../graph/canvas';
 import { focusRelatedItem, focusRelatedTab, moveRelatedItem, moveRelatedTab, renderDetails, renderHoverCard, syncDetailsSummary, toggleDetailsSummary, type DetailsState } from '../graph/details';
-import { findShortestPath, pathEdgeSet, type SemanticPath } from '../graph/path';
+import { findStrongestPath, pathEdgeSet, type SemanticPath } from '../graph/path';
 import { monthsFromTimeRange, readGraphLink, sharedViewParams, timeRangeFromMonths, writeGraphLink } from '../graph/route';
 import { attachTimelineBrush, renderTimeline } from '../graph/timeline';
 import { avatarUrl, html, onAction, qs } from '../html';
@@ -142,7 +142,7 @@ export const mountGraph = (root: HTMLElement): (() => void) => {
   const applyPathPair = (pair: [number, number] | null, focus = false) => {
     pathPickFrom = null;
     pathPair = pair;
-    activePath = pair ? findShortestPath(store.weightedAdjacency, pair[0], pair[1]) : null;
+    activePath = pair ? findStrongestPath(store.weightedAdjacency, pair[0], pair[1]) : null;
     renderPathBar();
     updateCanvas();
     renderDetailsRegion();
@@ -245,7 +245,7 @@ export const mountGraph = (root: HTMLElement): (() => void) => {
     const routePath = applyRoute(currentRoute());
     pathPickFrom = null;
     pathPair = routePath;
-    activePath = routePath ? findShortestPath(store.weightedAdjacency, routePath[0], routePath[1]) : null;
+    activePath = routePath ? findStrongestPath(store.weightedAdjacency, routePath[0], routePath[1]) : null;
     applyingRoute = false;
     renderedDetailsId = null;
     (el('[data-search]') as HTMLInputElement).value = store.filters.query;
@@ -443,7 +443,7 @@ export const mountGraph = (root: HTMLElement): (() => void) => {
 
   const displayTimeline = () => {
     const data = store.data!;
-    const facets = timelineFacets(data.nodes, data.timeline, store.filters);
+    const facets = timelineFacets(data.nodes, data.timeline, store.filters, store.bridgeIds);
     return data.timeline.map((p, i) => ({ ...p, count: facets[i]?.count ?? 0, top_languages: facets[i]?.topLanguages ?? [] }));
   };
 
@@ -451,23 +451,34 @@ export const mountGraph = (root: HTMLElement): (() => void) => {
     const data = store.data!;
     const { filters } = store;
     const listCounts = new Map<string, number>();
-    for (const n of facetNodes(data.nodes, data.timeline, filters, 'lists')) for (const id of n.star_list_ids) listCounts.set(id, (listCounts.get(id) ?? 0) + 1);
+    for (const n of facetNodes(data.nodes, data.timeline, filters, 'lists', store.bridgeIds)) for (const id of n.star_list_ids) listCounts.set(id, (listCounts.get(id) ?? 0) + 1);
     const lists = data.star_lists.map((list) => ({ list, count: listCounts.get(list.id) ?? 0 })).filter((x) => x.count > 0 || filters.lists.has(x.list.id)).sort((a, b) => b.count - a.count || a.list.name.localeCompare(b.list.name));
 
     const counts = new Map<number, number>();
-    for (const n of facetNodes(data.nodes, data.timeline, filters, 'clusters')) if (n.cluster_id != null) counts.set(n.cluster_id, (counts.get(n.cluster_id) ?? 0) + 1);
+    const subCounts = new Map<string, number>();
+    for (const n of facetNodes(data.nodes, data.timeline, filters, 'clusters', store.bridgeIds)) {
+      if (n.cluster_id != null) counts.set(n.cluster_id, (counts.get(n.cluster_id) ?? 0) + 1);
+      if (n.subcluster_id) subCounts.set(n.subcluster_id, (subCounts.get(n.subcluster_id) ?? 0) + 1);
+    }
     for (const id of filters.clusters) if (!counts.has(id)) counts.set(id, 0);
     const clusters = data.clusters.map((cluster) => ({ cluster, count: counts.get(cluster.id) ?? 0 })).filter((x) => x.count > 0 || filters.clusters.has(x.cluster.id)).sort((a, b) => b.count - a.count);
 
     const langCounts = new Map<string, number>();
-    for (const n of facetNodes(data.nodes, data.timeline, filters, 'languages')) if (n.language) langCounts.set(n.language, (langCounts.get(n.language) ?? 0) + 1);
+    for (const n of facetNodes(data.nodes, data.timeline, filters, 'languages', store.bridgeIds)) if (n.language) langCounts.set(n.language, (langCounts.get(n.language) ?? 0) + 1);
     for (const l of filters.languages) if (!langCounts.has(l)) langCounts.set(l, 0);
     const languages = [...langCounts].filter(([l, c]) => c > 0 || filters.languages.has(l)).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
 
+    const activeSingleCluster = filters.clusters.size === 1 ? [...filters.clusters][0] : null;
+    const bridgeCount = store.bridgeIds.size;
+
     el('[data-region="panels"]').innerHTML = html`
-      ${clusters.length ? section('clusters', t('graph.clusters'), filters.clusters.size, 'clear-clusters', clusters, ({ cluster }) => filters.clusters.has(cluster.id), ({ cluster, count }) => html`<button class="facet" data-act="toggle-cluster" data-id="${cluster.id}" aria-pressed="${filters.clusters.has(cluster.id)}" title="${cluster.keywords.join(' · ')}"><span class="dot" style="--dot:${cluster.color}"></span><span class="truncate">${cluster.name}</span><span class="facet-count tabular">${count}</span></button>`) : ''}
-      ${lists.length ? section('lists', t('graph.my_lists'), filters.lists.size, 'clear-lists', lists, ({ list }) => filters.lists.has(list.id), ({ list, count }) => html`<button class="facet" data-act="toggle-list" data-id="${list.id}" aria-pressed="${filters.lists.has(list.id)}" title="${list.description ?? ''}">${icon('folder')}<span class="truncate">${list.id === UNCATEGORIZED_LIST_ID ? t('graph.uncategorized') : list.name}</span><span class="facet-count tabular">${count}</span></button>`) : ''}
-      ${languages.length ? section('languages', t('search.languages'), filters.languages.size, 'clear-languages', languages, ([l]) => filters.languages.has(l), ([l, count]) => html`<button class="facet" data-act="toggle-language" data-id="${l}" aria-pressed="${filters.languages.has(l)}">${icon('code')}<span class="truncate">${l}</span><span class="facet-count tabular">${count}</span></button>`) : ''}
+      ${clusters.length ? section('clusters', t('graph.clusters'), filters.clusters.size + (filters.bridgesOnly ? 1 : 0), 'clear-clusters', clusters, ({ cluster }) => filters.clusters.has(cluster.id), ({ cluster, count }) => {
+        const subs = activeSingleCluster === cluster.id && cluster.subclusters?.length ? cluster.subclusters : [];
+        return html`<button type="button" class="facet" data-act="toggle-cluster" data-id="${cluster.id}" aria-pressed="${filters.clusters.has(cluster.id)}" title="${cluster.keywords.join(' · ')}"><span class="dot" style="--dot:${cluster.color}"></span><span class="truncate">${cluster.name}</span><span class="facet-count tabular">${count}</span></button>${subs.map((sub) => html`<button type="button" class="facet facet-sub" data-act="toggle-subcluster" data-id="${sub.id}" aria-pressed="${filters.subcluster === sub.id}" title="${sub.keywords.join(' · ')}"><span class="truncate">${sub.name}</span><span class="facet-count tabular">${subCounts.get(sub.id) ?? sub.repo_count}</span></button>`)}`;
+      }) : ''}
+      ${bridgeCount > 0 ? html`<div class="rail-rows"><button type="button" class="facet facet-bridge" data-act="toggle-bridges" aria-pressed="${Boolean(filters.bridgesOnly)}">${icon('route')}<span class="truncate">${t('graph.bridges')}</span><span class="facet-count tabular">${bridgeCount}</span></button></div>` : ''}
+      ${lists.length ? section('lists', t('graph.my_lists'), filters.lists.size, 'clear-lists', lists, ({ list }) => filters.lists.has(list.id), ({ list, count }) => html`<button type="button" class="facet" data-act="toggle-list" data-id="${list.id}" aria-pressed="${filters.lists.has(list.id)}" title="${list.description ?? ''}">${icon('folder')}<span class="truncate">${list.id === UNCATEGORIZED_LIST_ID ? t('graph.uncategorized') : list.name}</span><span class="facet-count tabular">${count}</span></button>`) : ''}
+      ${languages.length ? section('languages', t('search.languages'), filters.languages.size, 'clear-languages', languages, ([l]) => filters.languages.has(l), ([l, count]) => html`<button type="button" class="facet" data-act="toggle-language" data-id="${l}" aria-pressed="${filters.languages.has(l)}">${icon('code')}<span class="truncate">${l}</span><span class="facet-count tabular">${count}</span></button>`) : ''}
       <div data-region="timeline">${renderTimeline(displayTimeline(), previewRange ?? filters.timeRange)}</div>`.value;
   };
 
@@ -482,6 +493,52 @@ export const mountGraph = (root: HTMLElement): (() => void) => {
     canvas.setRightInset(showList && listEl && stageEl && stageEl.clientWidth > 540 ? listEl.offsetWidth + 24 : 0);
   };
 
+  const VIRTUAL_ROW_PX = 54;
+  const VIRTUAL_OVERSCAN = 8;
+  const VIRTUAL_THRESHOLD = 60;
+  let listNodesCache: ReturnType<typeof orderedVisibleNodes> = [];
+  let listClusterMapCache = new Map<number, NonNullable<typeof store.data>['clusters'][number]>();
+  let listRangeKey = '';
+  let listScrollRaf = 0;
+
+  const renderListRow = (n: (typeof listNodesCache)[number]) => {
+    const cluster = n.cluster_id != null ? listClusterMapCache.get(n.cluster_id) : undefined;
+    return html`<li><button type="button" class="node-list-item" data-act="select" data-id="${n.id}" ${store.selectedId === n.id ? html`aria-current="true"` : ''}>
+      <span class="node-list-title">
+        ${avatarMarkup(n.owner, avatarUrl(n.owner_avatar_url, 40), 'avatar avatar-xs')}
+        <span class="truncate small node-list-name">${repoNameMarkup(n.owner, n.name)}</span>
+        ${cluster ? html`<span class="dot" style="--dot:${cluster.color}" title="${cluster.name}"></span>` : ''}
+        <span class="dim small tabular node-list-stars">${compactCount(n.stargazers_count)}</span>
+      </span>
+      <span class="truncate muted small node-list-desc">${stripInlineCode(n.ai_summary || n.description || t('common.no_description'))}</span>
+    </button></li>`;
+  };
+
+  const paintVirtualWindow = (ul: HTMLUListElement, force = false) => {
+    const nodes = listNodesCache;
+    if (!nodes.length) {
+      if (force) ul.innerHTML = html`<li class="node-list-empty muted small">${t('graph.list_empty')}</li>`.value;
+      return;
+    }
+    if (nodes.length <= VIRTUAL_THRESHOLD) {
+      if (force) {
+        listRangeKey = `all:${nodes.length}`;
+        ul.innerHTML = html`${nodes.map(renderListRow)}`.value;
+      }
+      return;
+    }
+    const viewH = ul.clientHeight || 520;
+    const scrollTop = ul.scrollTop;
+    const start = Math.max(0, Math.floor(scrollTop / VIRTUAL_ROW_PX) - VIRTUAL_OVERSCAN);
+    const end = Math.min(nodes.length, Math.ceil((scrollTop + viewH) / VIRTUAL_ROW_PX) + VIRTUAL_OVERSCAN);
+    const rk = `${start}:${end}`;
+    if (!force && rk === listRangeKey) return;
+    listRangeKey = rk;
+    const topPx = start * VIRTUAL_ROW_PX;
+    const bottomPx = Math.max(0, (nodes.length - end) * VIRTUAL_ROW_PX);
+    ul.innerHTML = html`${topPx > 0 ? html`<li class="node-list-spacer" aria-hidden="true" style="height:${topPx}px"></li>` : ''}${nodes.slice(start, end).map(renderListRow)}${bottomPx > 0 ? html`<li class="node-list-spacer" aria-hidden="true" style="height:${bottomPx}px"></li>` : ''}`.value;
+  };
+
   const renderList = () => {
     const region = el('[data-region="list"]');
     root.querySelector('.graph-stage')?.classList.toggle('has-list', showList);
@@ -489,7 +546,9 @@ export const mountGraph = (root: HTMLElement): (() => void) => {
     const key = showList ? `${listSort}:${nodes.map((n) => n.id).join(',')}` : 'closed';
     if (key === listKey && region.firstElementChild) return;
     listKey = key;
-    const clusterMap = new Map((store.data?.clusters ?? []).map((c) => [c.id, c]));
+    listNodesCache = nodes;
+    listClusterMapCache = new Map((store.data?.clusters ?? []).map((c) => [c.id, c]));
+    listRangeKey = '';
     region.innerHTML = showList
       ? html`<div class="node-list" id="graph-node-list" aria-label="${t('graph.repository_list')}">
           <div class="node-list-head">
@@ -506,31 +565,42 @@ export const mountGraph = (root: HTMLElement): (() => void) => {
                   { value: 'name', label: t('data.repository') },
                 ],
               })}
-              <button class="btn btn-ghost btn-icon btn-sm" data-act="hide-list" aria-label="${t('common.close')}">${icon('x')}</button>
+              <button type="button" class="btn btn-ghost btn-icon btn-sm" data-act="hide-list" aria-label="${t('common.close')}">${icon('x')}</button>
             </div>
           </div>
-          <ul>
-            ${nodes.length
-              ? nodes.map((n) => {
-                  const cluster = n.cluster_id != null ? clusterMap.get(n.cluster_id) : undefined;
-                  return html`<li><button class="node-list-item" data-act="select" data-id="${n.id}" ${store.selectedId === n.id ? html`aria-current="true"` : ''}>
-                    <span class="node-list-title">
-                      ${avatarMarkup(n.owner, avatarUrl(n.owner_avatar_url, 40), 'avatar avatar-xs')}
-                      <span class="truncate small node-list-name">${repoNameMarkup(n.owner, n.name)}</span>
-                      ${cluster ? html`<span class="dot" style="--dot:${cluster.color}" title="${cluster.name}"></span>` : ''}
-                      <span class="dim small tabular node-list-stars">${compactCount(n.stargazers_count)}</span>
-                    </span>
-                    <span class="truncate muted small node-list-desc">${stripInlineCode(n.ai_summary || n.description || t('common.no_description'))}</span>
-                  </button></li>`;
-                })
-              : html`<li class="node-list-empty muted small">${t('graph.list_empty')}</li>`}
-          </ul>
+          <ul></ul>
         </div>`.value
-      : html`<button class="btn btn-outline btn-sm list-toggle" data-act="show-list" aria-controls="graph-node-list" aria-expanded="false">${icon('list')}${t('graph.browse_as_list')}</button>`.value;
+      : html`<button type="button" class="btn btn-outline btn-sm list-toggle" data-act="show-list" aria-controls="graph-node-list" aria-expanded="false">${icon('list')}${t('graph.browse_as_list')}</button>`.value;
+    if (showList) {
+      const ul = region.querySelector<HTMLUListElement>('ul');
+      if (ul) {
+        paintVirtualWindow(ul, true);
+        if (nodes.length > VIRTUAL_THRESHOLD) {
+          ul.addEventListener('scroll', () => {
+            if (listScrollRaf) return;
+            listScrollRaf = requestAnimationFrame(() => {
+              listScrollRaf = 0;
+              paintVirtualWindow(ul);
+            });
+          }, { passive: true });
+        }
+      }
+    }
     syncCanvasInset();
   };
 
   const syncListSelection = (scroll: boolean) => {
+    const ul = el('[data-region="list"]').querySelector<HTMLUListElement>('.node-list ul');
+    if (scroll && ul && store.selectedId != null && listNodesCache.length > VIRTUAL_THRESHOLD) {
+      const idx = listNodesCache.findIndex((n) => n.id === store.selectedId);
+      if (idx >= 0) {
+        const targetTop = idx * VIRTUAL_ROW_PX;
+        if (targetTop < ul.scrollTop || targetTop + VIRTUAL_ROW_PX > ul.scrollTop + ul.clientHeight) {
+          ul.scrollTop = Math.max(0, targetTop - Math.floor(ul.clientHeight / 2));
+        }
+        paintVirtualWindow(ul, true);
+      }
+    }
     let target: HTMLElement | null = null;
     for (const btn of el('[data-region="list"]').querySelectorAll<HTMLButtonElement>('.node-list-item')) {
       const on = Number(btn.dataset.id) === store.selectedId;
@@ -629,7 +699,13 @@ export const mountGraph = (root: HTMLElement): (() => void) => {
     store.subscribe(['filters'], () => {
       if (!canvas) return;
       const next = store.filters;
-      const queryOnly = next.clusters === filtersBefore.clusters && next.lists === filtersBefore.lists && next.languages === filtersBefore.languages && next.timeRange === filtersBefore.timeRange;
+      const queryOnly =
+        next.clusters === filtersBefore.clusters &&
+        next.subcluster === filtersBefore.subcluster &&
+        next.bridgesOnly === filtersBefore.bridgesOnly &&
+        next.lists === filtersBefore.lists &&
+        next.languages === filtersBefore.languages &&
+        next.timeRange === filtersBefore.timeRange;
       const detailsAffected = next.languages !== filtersBefore.languages || next.lists !== filtersBefore.lists || next.clusters !== filtersBefore.clusters;
       filtersBefore = next;
       preserveFocus(root, () => {
@@ -775,10 +851,18 @@ export const mountGraph = (root: HTMLElement): (() => void) => {
       list: toggleList,
       'toggle-cluster': toggleCluster,
       cluster: toggleCluster,
+      'toggle-subcluster': (btn) => {
+        const subId = btn.dataset.id ?? '';
+        if (!subId) return;
+        store.setFilters({ subcluster: store.filters.subcluster === subId ? null : subId });
+      },
+      'toggle-bridges': () => {
+        store.setFilters({ bridgesOnly: !store.filters.bridgesOnly });
+      },
       'toggle-language': toggleLanguage,
       language: toggleLanguage,
       'clear-lists': () => store.setFilters({ lists: new Set() }),
-      'clear-clusters': () => store.setFilters({ clusters: new Set() }),
+      'clear-clusters': () => store.setFilters({ clusters: new Set(), subcluster: null, bridgesOnly: false }),
       'clear-languages': () => store.setFilters({ languages: new Set() }),
       'timeline-clear': () => {
         previewRange = null;
@@ -963,6 +1047,7 @@ export const mountGraph = (root: HTMLElement): (() => void) => {
     window.clearTimeout(searchTimer);
     window.clearTimeout(hoverTimer);
     window.clearTimeout(detailsClearTimer);
+    cancelAnimationFrame(listScrollRaf);
     cleanups.forEach((fn) => fn());
     canvas?.destroy();
   };

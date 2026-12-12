@@ -314,7 +314,16 @@ export class GraphCanvas {
     const colorOf = new Map(clusters.map((c) => [c.id, c.color]));
     const wedge = new Map(clusters.map((c, i) => [c.id, (i / Math.max(clusters.length, 1)) * Math.PI * 2]));
 
+    let precomputedCount = 0;
+    for (const n of nodes) {
+      if (typeof n.x === 'number' && Number.isFinite(n.x) && typeof n.y === 'number' && Number.isFinite(n.y)) {
+        precomputedCount += 1;
+      }
+    }
+    const hasPrecomputedLayout = nodes.length > 0 && precomputedCount >= nodes.length * 0.8;
+
     this.nodes = nodes.map((n) => {
+      const hasXY = typeof n.x === 'number' && Number.isFinite(n.x) && typeof n.y === 'number' && Number.isFinite(n.y);
       const base = n.cluster_id != null ? wedge.get(n.cluster_id) : undefined;
       const angle = (base ?? hash01(n.id, 1) * Math.PI * 2) + (hash01(n.id, 2) - 0.5) * 0.9;
       const r = 4 + hash01(n.id, 3) * 26;
@@ -325,8 +334,8 @@ export class GraphCanvas {
         color: (n.cluster_id != null && colorOf.get(n.cluster_id)) || COLORS.NODE_DEFAULT,
         radius: nodeRadius(n.stargazers_count),
         avatar: avatarUrl(n.owner_avatar_url),
-        x: Math.cos(angle) * r,
-        y: Math.sin(angle) * r,
+        x: hasXY ? n.x! : Math.cos(angle) * r,
+        y: hasXY ? n.y! : Math.sin(angle) * r,
         phase: hash01(n.id, 4) * Math.PI * 2,
         freq: 0.35 + hash01(n.id, 5) * 0.35,
         fade: 1,
@@ -344,10 +353,20 @@ export class GraphCanvas {
     this.userInteracted = false;
     this.pendingFocus = null;
     this.pendingFitNodes = null;
-    this.bursting = !this.reduceMotion && this.nodes.length > 0;
+    this.bursting = !hasPrecomputedLayout && !this.reduceMotion && this.nodes.length > 0;
     this.transform = { k: 1, x: this.width / 2, y: this.height / 2 };
 
     this.sim = this.createSimulation();
+    if (hasPrecomputedLayout) {
+      this.sim.stop();
+      this.settled = true;
+      this.coastT0 = this.motionTime();
+      this.coasting = !this.reduceMotion && this.nodes.length > 0 && !document.hidden;
+      this.preloadAvatars();
+      this.fitTo(0, MAX_ZOOM, true);
+      this.requestDraw();
+      return;
+    }
     if (this.reduceMotion || !this.nodes.length) {
       this.sim.stop();
       for (let i = 0; i < 300; i += 1) this.sim.tick();

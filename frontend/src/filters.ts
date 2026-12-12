@@ -3,6 +3,8 @@ import { repoSearchMatcher } from './search';
 
 export interface Filters {
   clusters: Set<number>;
+  subcluster?: string | null;
+  bridgesOnly?: boolean;
   lists: Set<string>;
   query: string;
   /** Inclusive indexes into the timeline points. */
@@ -12,6 +14,8 @@ export interface Filters {
 
 export const emptyFilters = (): Filters => ({
   clusters: new Set(),
+  subcluster: null,
+  bridgesOnly: false,
   lists: new Set(),
   query: '',
   timeRange: null,
@@ -20,6 +24,8 @@ export const emptyFilters = (): Filters => ({
 
 export const hasActiveFilters = (filters: Filters): boolean =>
   filters.clusters.size > 0 ||
+  Boolean(filters.subcluster) ||
+  Boolean(filters.bridgesOnly) ||
   filters.lists.size > 0 ||
   filters.query.trim() !== '' ||
   filters.timeRange !== null ||
@@ -30,6 +36,7 @@ export const filterNodes = (
   timeline: TimelinePoint[],
   filters: Filters,
   searchText: Map<number, string>,
+  bridgeIds?: ReadonlySet<number>,
 ): GraphNode[] => {
   const matchesSearch = repoSearchMatcher(filters.query);
   const start = filters.timeRange ? timeline[filters.timeRange[0]]?.date : undefined;
@@ -37,6 +44,12 @@ export const filterNodes = (
 
   return nodes.filter((node) => {
     if (filters.clusters.size && (node.cluster_id == null || !filters.clusters.has(node.cluster_id))) {
+      return false;
+    }
+    if (filters.subcluster && node.subcluster_id !== filters.subcluster) {
+      return false;
+    }
+    if (filters.bridgesOnly && bridgeIds && !bridgeIds.has(node.id)) {
       return false;
     }
     if (filters.lists.size && !node.star_list_ids.some((id) => filters.lists.has(id))) {
@@ -63,11 +76,12 @@ export const facetNodes = (
   timeline: TimelinePoint[],
   filters: Filters,
   except: 'clusters' | 'lists' | 'languages',
+  bridgeIds?: ReadonlySet<number>,
 ): GraphNode[] => {
   const base = { ...filters, query: '' };
-  if (except === 'clusters') return filterNodes(nodes, timeline, { ...base, clusters: new Set() }, new Map());
-  if (except === 'lists') return filterNodes(nodes, timeline, { ...base, lists: new Set() }, new Map());
-  return filterNodes(nodes, timeline, { ...base, languages: new Set() }, new Map());
+  if (except === 'clusters') return filterNodes(nodes, timeline, { ...base, clusters: new Set(), subcluster: null }, new Map(), bridgeIds);
+  if (except === 'lists') return filterNodes(nodes, timeline, { ...base, lists: new Set() }, new Map(), bridgeIds);
+  return filterNodes(nodes, timeline, { ...base, languages: new Set() }, new Map(), bridgeIds);
 };
 
 /** Per-month counts for the timeline. The selected window and the search box are ignored. */
@@ -75,8 +89,9 @@ export const timelineFacets = (
   nodes: GraphNode[],
   timeline: TimelinePoint[],
   filters: Filters,
+  bridgeIds?: ReadonlySet<number>,
 ): { count: number; topLanguages: string[] }[] => {
-  const scoped = filterNodes(nodes, timeline, { ...filters, query: '', timeRange: null }, new Map());
+  const scoped = filterNodes(nodes, timeline, { ...filters, query: '', timeRange: null }, new Map(), bridgeIds);
   const counts = timeline.map(() => 0);
   const languages = timeline.map(() => new Map<string, number>());
   const index = new Map(timeline.map((point, i) => [point.date, i]));

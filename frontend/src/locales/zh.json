@@ -58,6 +58,7 @@
   },
   "graph": {
     "browse_as_list": "列表",
+    "bridges": "跨领域桥梁仓库",
     "canvas_label": "星标仓库语义相似度图谱。按 L 键可打开列表浏览。",
     "clusters": "聚类",
     "empty_hint": "先同步 GitHub 星标，即可探索聚类与仓库关联。",
@@ -129,7 +130,10 @@
     "stars": "星标",
     "updated": "最后更新",
     "reason_list": "同一列表",
+    "reason_lang_only": "同语言弱关联",
     "reason_semantic": "相似度 {{pct}}%",
+    "reason_semantic_signal": "语义 {{pct}}%",
+    "bridges": "跨领域桥梁",
     "view_in_graph": "在图谱中查看"
   },
   "search": {

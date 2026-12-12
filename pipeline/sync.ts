@@ -12,7 +12,7 @@ import { existsSync, readFileSync, statSync } from 'node:fs';
 import { parseArgs } from 'node:util';
 import { gunzipSync, gzipSync } from 'node:zlib';
 
-import { deduplicateNames, detectCommunities, GROUP_ALGO, matchPrevious, tagNames, type ClusterInfo } from './cluster.ts';
+import { deduplicateNames, detectCommunities, detectSubclusters, GROUP_ALGO, matchPrevious, tagNames, type ClusterInfo } from './cluster.ts';
 import { analyze, atomicWrite, decodeF32, encodeF32, normalizeTags, writeSite, type Analysis, type GraphIndex } from './graph.ts';
 import type { Lang } from './prompts.ts';
 import { ai, embeddingText, github, pool } from './remote.ts';
@@ -60,6 +60,8 @@ export interface State {
   /** `maxClusters` and the grouping algorithm used when `clusters` was last built. */
   graph_max_clusters?: number;
   graph_group_algo?: number;
+  /** Persistent offline layout coordinates (`repoId -> [x, y]`) reused across incremental syncs. */
+  layout_coords?: Record<string, [number, number]>;
 }
 
 export interface Settings {
@@ -448,6 +450,9 @@ export const assignClusters = async (
   );
   const model = llmNames && settings.llmApiKey ? ai(settings) : null;
 
+  const tagsById = new Map<number, string[]>(analysis.repos.map((r) => [r.id, normalizeTags(r.ai_tags, r.topics)]));
+  const langById = new Map<number, string>(analysis.repos.map((r) => [r.id, r.language ?? '']));
+
   const entries: (ClusterInfo & { id: number })[] = new Array(matched.length);
   const tasks = matched.map(([id, prior], i) => ({ i, id, prior }));
   await pool(tasks, model ? settings.llmConcurrency : 1, async ({ i, id, prior }) => {
@@ -457,13 +462,16 @@ export const assignClusters = async (
       named = prior?.named_by === 'llm' ? [prior.name, prior.description, prior.keywords] : await model.nameCluster(membersOf[i], siblings);
     }
     const [name, description, keywords] = named ?? fallback[i];
+    const memberIds = membersOf[i].map((r) => r.id).sort((a, b) => a - b);
+    const subclusters = detectSubclusters(id, memberIds, analysis.edges, tagsById, langById);
     entries[i] = {
       id,
       name,
       description,
       keywords: keywords ?? [],
-      members: membersOf[i].map((r) => r.id).sort((a, b) => a - b),
+      members: memberIds,
       named_by: named ? 'llm' : 'tags',
+      ...(subclusters.length >= 2 ? { subclusters } : {}),
     };
   });
   state.clusters = Object.fromEntries(deduplicateNames(entries).map(({ id, ...info }) => [String(id), info]));

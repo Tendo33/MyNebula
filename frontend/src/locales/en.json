@@ -58,6 +58,7 @@
   },
   "graph": {
     "browse_as_list": "List",
+    "bridges": "Bridge repos",
     "canvas_label": "Interactive similarity graph of starred repositories. Press L to browse as a list.",
     "clusters": "Clusters",
     "empty_hint": "Sync your GitHub stars to explore clusters and connections.",
@@ -129,7 +130,10 @@
     "stars": "Stars",
     "updated": "Updated",
     "reason_list": "same list",
+    "reason_lang_only": "same language",
     "reason_semantic": "{{pct}}% match",
+    "reason_semantic_signal": "semantic {{pct}}%",
+    "bridges": "Bridges",
     "view_in_graph": "Open in graph"
   },
   "search": {

@@ -240,13 +240,95 @@ export const detectCommunities = (ids: number[], edges: Edge[], maxClusters: num
   return groups;
 };
 
+export interface SubClusterInfo {
+  id: string;
+  name: string;
+  keywords: string[];
+  members: number[];
+}
+
 export interface ClusterInfo {
   name: string;
   description: string | null;
   keywords: string[];
   members: number[];
   named_by: 'llm' | 'tags';
+  subclusters?: SubClusterInfo[];
 }
+
+/**
+ * Recursively subdivide a large macro cluster into coherent sub-communities using
+ * higher-resolution Louvain on its induced subgraph.
+ */
+export const detectSubclusters = (
+  clusterId: number,
+  memberIds: readonly number[],
+  edges: readonly Edge[],
+  tagsById: ReadonlyMap<number, string[]>,
+  langById: ReadonlyMap<number, string>,
+  maxSubclusters = 5,
+): SubClusterInfo[] => {
+  if (memberIds.length < 10) return [];
+  const memberSet = new Set(memberIds);
+  const internalEdges: Edge[] = [];
+  for (const e of edges) {
+    if (memberSet.has(e[0]) && memberSet.has(e[1])) internalEdges.push(e);
+  }
+  if (!internalEdges.length) return [];
+
+  const sortedIds = [...memberIds].sort((a, b) => a - b);
+  const index = new Map(sortedIds.map((id, i) => [id, i]));
+  const csr = buildCsr(sortedIds.length, internalEdges, index);
+
+  let rawGroups: Set<number>[] = [];
+  for (const res of [1.35, 1.15, 0.95, 0.75]) {
+    rawGroups = louvainCsr(sortedIds, csr, res, 42 + clusterId)
+      .filter((c) => c.length >= MIN_GROUP_SIZE)
+      .map((c) => new Set(c));
+    if (rawGroups.length >= 2 && rawGroups.length <= maxSubclusters) break;
+  }
+  if (rawGroups.length < 2) return [];
+  rawGroups.sort((a, b) => b.size - a.size || Math.min(...a) - Math.min(...b));
+  if (rawGroups.length > maxSubclusters) rawGroups = rawGroups.slice(0, maxSubclusters);
+
+  // Pull remaining internal stragglers into their strongest connected subcluster
+  const label = new Int32Array(sortedIds.length).fill(-1);
+  rawGroups.forEach((g, gi) => g.forEach((id) => (label[index.get(id)!] = gi)));
+  for (let i = 0; i < sortedIds.length; i += 1) {
+    if (label[i] >= 0) continue;
+    let bestG = -1;
+    let bestW = -1;
+    const weights = new Float64Array(rawGroups.length);
+    for (let e = csr.head[i], end = csr.head[i + 1]; e < end; e += 1) {
+      const g = label[csr.to[e]];
+      if (g < 0) continue;
+      weights[g] += csr.w[e];
+      if (weights[g] > bestW) {
+        bestW = weights[g];
+        bestG = g;
+      }
+    }
+    if (bestG >= 0) {
+      label[i] = bestG;
+      rawGroups[bestG].add(sortedIds[i]);
+    }
+  }
+
+  const groupArrays = rawGroups.map((g) => [...g].sort((a, b) => a - b));
+  const named = tagNames(
+    groupArrays.map((ids) => ids.map((id) => tagsById.get(id) ?? [])),
+    groupArrays.map((ids) => ids.map((id) => langById.get(id) ?? '')),
+  );
+  const deduped = deduplicateNames(
+    groupArrays.map((members, i) => ({
+      id: `${clusterId}.${i}`,
+      name: named[i][0],
+      keywords: named[i][2] ?? [],
+      members,
+    })),
+  );
+  return deduped;
+};
 
 /** Reuse last run's cluster id (and colour, name) for groups that mostly persist. */
 export const matchPrevious = (

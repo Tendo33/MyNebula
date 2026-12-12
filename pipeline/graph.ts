@@ -5,6 +5,7 @@ import { mkdirSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 
 import { CLUSTER_COLORS, normalizeTag } from './synonyms.ts';
+import { computeLayout } from './layout.ts';
 import type { Repo, State } from './sync.ts';
 
 export { CLUSTER_COLORS, normalizeTag };
@@ -22,7 +23,14 @@ const IVF_RERANK = 40;
 const GRAPH_ALGO = 1;
 const UNCATEGORIZED_LIST_ID = 'uncategorized';
 
+export interface EdgeSignals {
+  sem?: number;
+  tag?: number;
+  list?: number;
+  lang?: number;
+}
 export type Edge = [number, number, number];
+export type AnnotatedEdge = [number, number, number, EdgeSignals];
 export interface GraphIndex {
   version: 2;
   dim: number;
@@ -821,10 +829,66 @@ export const analyze = (state: State): Analysis => {
   return { repos, edges: built.edges, reused: false };
 };
 
+const round2 = (v: number): number => Math.round(v * 100) / 100;
+
+/**
+ * Compute explainable per-signal contributions (`sem`, `tag`, `list`, `lang`)
+ * for every exported graph edge so the UI never has to guess why two repos connect.
+ */
+export const annotateEdgeSignals = (repos: readonly Repo[], edges: readonly Edge[]): AnnotatedEdge[] => {
+  if (!edges.length) return [];
+  const { dim, unit, embedded, normTagsPerRepo } = prepare(repos as Repo[]);
+  const indexById = new Map<number, number>();
+  const tagSets: Set<string>[] = [];
+  const listSets: Set<string>[] = [];
+  const langs: string[] = [];
+
+  for (let i = 0; i < repos.length; i += 1) {
+    const r = repos[i];
+    indexById.set(r.id, i);
+    tagSets.push(new Set(normTagsPerRepo[i]));
+    listSets.push(new Set(r.star_list_ids.filter((id) => id !== UNCATEGORIZED_LIST_ID)));
+    langs.push(r.language?.trim().toLowerCase() ?? '');
+  }
+
+  return edges.map(([s, t, w]) => {
+    const i = indexById.get(s);
+    const j = indexById.get(t);
+    if (i === undefined || j === undefined) return [s, t, w, {}];
+
+    const signals: EdgeSignals = {};
+    if (dim > 0 && embedded[i] === 1 && embedded[j] === 1) {
+      const sem = round2(Math.max(0, cosine(unit, dim, i, j)));
+      if (sem > 0) signals.sem = sem;
+    }
+    const tag = round2(tagOverlap(normTagsPerRepo[i], normTagsPerRepo[j], tagSets[i]));
+    if (tag > 0) signals.tag = tag;
+
+    let sharedList = 0;
+    for (const lid of listSets[i]) {
+      if (listSets[j].has(lid)) {
+        sharedList = 1;
+        break;
+      }
+    }
+    if (sharedList) signals.list = 1;
+
+    if (langs[i] && langs[i] === langs[j]) signals.lang = 1;
+
+    return [s, t, w, signals];
+  });
+};
+
 export const writeSite = (state: State, analysis: Analysis, outputDir: string) => {
   const { repos, edges } = analysis;
   const clusterOf = new Map<number, number>();
-  for (const [cid, info] of Object.entries(state.clusters)) for (const m of info.members) clusterOf.set(m, Number(cid));
+  const subclusterOf = new Map<number, string>();
+  for (const [cid, info] of Object.entries(state.clusters)) {
+    for (const m of info.members) clusterOf.set(m, Number(cid));
+    for (const sub of info.subclusters ?? []) {
+      for (const m of sub.members) subclusterOf.set(m, sub.id);
+    }
+  }
 
   const clusterCounts = new Map<number, number>();
   const listCounts = new Map<string, number>();
@@ -837,47 +901,82 @@ export const writeSite = (state: State, analysis: Analysis, outputDir: string) =
   }
 
   const clusters = Object.entries(state.clusters)
-    .map(([cid, info]) => ({ id: Number(cid), name: info.name, description: info.description, keywords: info.keywords, color: CLUSTER_COLORS[Number(cid) % CLUSTER_COLORS.length], repo_count: clusterCounts.get(Number(cid)) ?? 0 }))
+    .map(([cid, info]) => {
+      const subs = (info.subclusters ?? [])
+        .map((sub) => ({
+          id: sub.id,
+          name: sub.name,
+          keywords: sub.keywords,
+          repo_count: sub.members.filter((m) => state.repos[String(m)]).length,
+        }))
+        .filter((s) => s.repo_count > 0);
+      return {
+        id: Number(cid),
+        name: info.name,
+        description: info.description,
+        keywords: info.keywords,
+        color: CLUSTER_COLORS[Number(cid) % CLUSTER_COLORS.length],
+        repo_count: clusterCounts.get(Number(cid)) ?? 0,
+        ...(subs.length >= 2 ? { subclusters: subs } : {}),
+      };
+    })
     .filter((c) => c.repo_count > 0)
     .sort((a, b) => a.id - b.id);
 
   const starLists = state.star_lists.map((l) => ({ ...l, repo_count: listCounts.get(l.id) ?? 0 }));
   if (starLists.length && uncategorized) starLists.push({ id: UNCATEGORIZED_LIST_ID, name: 'Uncategorized', description: null, repo_count: uncategorized });
 
-  const nodes = repos.map((r) => ({
-    id: r.id,
-    full_name: r.full_name,
-    name: r.name,
-    owner: r.owner,
-    owner_avatar_url: r.owner_avatar_url ?? null,
-    description: r.description ?? null,
-    language: r.language ?? null,
-    html_url: r.html_url,
-    stargazers_count: r.stargazers_count,
-    ai_summary: r.ai_summary ?? null,
-    ai_tags: r.ai_tags ?? null,
-    topics: r.topics ?? null,
-    starred_at: r.starred_at ?? null,
-    last_commit_time: r.last_commit_time ?? null,
-    ...(r.archived ? { archived: true } : {}),
-    ...(r.homepage ? { homepage: r.homepage } : {}),
-    ...(r.license ? { license: r.license } : {}),
-    ...(r.fork ? { fork: true } : {}),
-    cluster_id: clusterOf.get(r.id) ?? null,
-    star_list_ids: r.star_list_ids.length ? r.star_list_ids : starLists.length ? [UNCATEGORIZED_LIST_ID] : [],
-  }));
+  // Compute persistent offline coordinates so the browser opens immediately without re-running physics.
+  const layoutCoords = computeLayout(
+    repos.map((r) => ({ id: r.id, cluster_id: clusterOf.get(r.id) ?? null, stargazers_count: r.stargazers_count })),
+    edges,
+    clusters.map((c) => c.id),
+    state.layout_coords,
+  );
+  state.layout_coords = layoutCoords;
+
+  const annotatedEdges = annotateEdgeSignals(repos, edges);
+
+  const nodes = repos.map((r) => {
+    const pos = layoutCoords[String(r.id)];
+    const subId = subclusterOf.get(r.id) ?? null;
+    return {
+      id: r.id,
+      full_name: r.full_name,
+      name: r.name,
+      owner: r.owner,
+      owner_avatar_url: r.owner_avatar_url ?? null,
+      description: r.description ?? null,
+      language: r.language ?? null,
+      html_url: r.html_url,
+      stargazers_count: r.stargazers_count,
+      ai_summary: r.ai_summary ?? null,
+      ai_tags: r.ai_tags ?? null,
+      topics: r.topics ?? null,
+      starred_at: r.starred_at ?? null,
+      last_commit_time: r.last_commit_time ?? null,
+      ...(r.archived ? { archived: true } : {}),
+      ...(r.homepage ? { homepage: r.homepage } : {}),
+      ...(r.license ? { license: r.license } : {}),
+      ...(r.fork ? { fork: true } : {}),
+      cluster_id: clusterOf.get(r.id) ?? null,
+      ...(subId ? { subcluster_id: subId } : {}),
+      ...(pos ? { x: pos[0], y: pos[1] } : {}),
+      star_list_ids: r.star_list_ids.length ? r.star_list_ids : starLists.length ? [UNCATEGORIZED_LIST_ID] : [],
+    };
+  });
 
   const now = new Date();
   const graph = {
-    version: `${now.toISOString().replace(/\D/g, '').slice(0, 14)}-n${nodes.length}-e${edges.length}`,
+    version: `${now.toISOString().replace(/\D/g, '').slice(0, 14)}-n${nodes.length}-e${annotatedEdges.length}`,
     generated_at: now.toISOString(),
     total_repos: Object.keys(state.repos).length,
     nodes,
-    edges,
+    edges: annotatedEdges,
     clusters,
     star_lists: starLists,
     timeline: buildTimeline(repos),
   };
   atomicWrite(join(outputDir, 'graph.json'), JSON.stringify(graph));
-  return { version: graph.version, nodes: nodes.length, edges: edges.length, clusters: clusters.length };
+  return { version: graph.version, nodes: nodes.length, edges: annotatedEdges.length, clusters: clusters.length };
 };

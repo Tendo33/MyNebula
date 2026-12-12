@@ -23,11 +23,28 @@ export interface GraphNode {
   license?: string | null;
   fork?: boolean;
   cluster_id: number | null;
+  subcluster_id?: string | null;
+  x?: number;
+  y?: number;
   star_list_ids: string[];
 }
 
-/** [source id, target id, weight] */
-export type GraphEdge = [number, number, number];
+export interface EdgeSignals {
+  sem?: number;
+  tag?: number;
+  list?: number;
+  lang?: number;
+}
+
+/** [source id, target id, weight] or [source id, target id, weight, signals] */
+export type GraphEdge = [number, number, number] | [number, number, number, EdgeSignals];
+
+export interface SubClusterInfo {
+  id: string;
+  name: string;
+  keywords: string[];
+  repo_count: number;
+}
 
 export interface ClusterInfo {
   id: number;
@@ -36,6 +53,7 @@ export interface ClusterInfo {
   keywords: string[];
   color: string;
   repo_count: number;
+  subclusters?: SubClusterInfo[];
 }
 
 export interface StarListInfo {
