@@ -46,14 +46,14 @@ const parseNode = (p: URLSearchParams) => {
 };
 
 const clusterTag = (c: ClusterInfo | undefined, on = false): Raw =>
-  c ? html`<button class="cluster-tag" data-act="cluster" data-id="${c.id}" aria-pressed="${on}" title="${t('search.filter_by_cluster', { cluster: c.name })}"><span class="dot" style="--dot:${c.color}"></span><span class="truncate">${c.name}</span></button>` : html`<span class="dim">—</span>`;
+  c ? html`<button type="button" class="cluster-tag" data-act="cluster" data-id="${c.id}" aria-pressed="${on}" title="${t('search.filter_by_cluster', { cluster: c.name })}"><span class="dot" style="--dot:${c.color}"></span><span class="truncate">${c.name}</span></button>` : html`<span class="dim">—</span>`;
 
 const languageButton = (lang: string | null | undefined, on: boolean): Raw =>
-  lang ? html`<button class="cluster-tag" data-act="language" data-id="${lang}" aria-pressed="${on}" title="${t('search.filter_by_language', { language: lang })}">${lang}</button>` : html`<span class="dim">—</span>`;
+  lang ? html`<button type="button" class="cluster-tag" data-act="language" data-id="${lang}" aria-pressed="${on}" title="${t('search.filter_by_language', { language: lang })}">${lang}</button>` : html`<span class="dim">—</span>`;
 
 const monthButton = (starredAt: string | null | undefined, selected: string | null): Raw => {
   const m = starMonth(starredAt);
-  return m ? html`<button class="cluster-tag tabular" data-act="month" data-id="${m}" aria-pressed="${selected === m}" title="${t('search.filter_by_month', { month: m })}">${formatDate(starredAt)}</button>` : html`<span class="dim">—</span>`;
+  return m ? html`<button type="button" class="cluster-tag tabular" data-act="month" data-id="${m}" aria-pressed="${selected === m}" title="${t('search.filter_by_month', { month: m })}">${formatDate(starredAt)}</button>` : html`<span class="dim">—</span>`;
 };
 
 export const mountData = (root: HTMLElement): (() => void) => {
@@ -115,7 +115,7 @@ export const mountData = (root: HTMLElement): (() => void) => {
     const active = sort.field === field;
     const dir = active ? (sort.direction === 'asc' ? 'ascending' : 'descending') : 'none';
     return html`<th scope="col" class="${cls}" aria-sort="${dir}">
-      <button class="sort-btn ${active ? 'on' : ''}" data-act="sort" data-field="${field}">
+      <button type="button" class="sort-btn ${active ? 'on' : ''}" data-act="sort" data-field="${field}">
         ${label}<span class="sort-chev">${icon('chevronDown', 'icon sort-icon')}</span>
       </button>
     </th>`;

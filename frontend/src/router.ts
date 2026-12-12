@@ -20,7 +20,9 @@ export const onLocation = (fn: (route: Route) => void): (() => void) => {
 
 export const currentRoute = (): Route => {
   const hash = location.hash.replace(/^#/, '') || '/';
-  const [path, query = ''] = hash.split('?');
+  const qIdx = hash.indexOf('?');
+  const path = qIdx === -1 ? hash : hash.slice(0, qIdx);
+  const query = qIdx === -1 ? '' : hash.slice(qIdx + 1);
   return { path: path || '/', params: new URLSearchParams(query) };
 };
 

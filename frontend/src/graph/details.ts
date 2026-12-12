@@ -59,6 +59,7 @@ export const moveRelatedItem = (event: KeyboardEvent, root: HTMLElement): boolea
 
 type RelatedEntry = { repo: GraphNode; reason?: string };
 
+const MAX_RELATED_CACHE = 250;
 let relatedCacheData: GraphPayload | null = null;
 const relatedCache = new Map<number, Record<RelatedTab, RelatedEntry[]>>();
 
@@ -109,20 +110,30 @@ export const relatedFor = (node: GraphNode): Record<RelatedTab, RelatedEntry[]> 
     : [];
 
   const result = { similar, sameTags, sameLang };
+  if (relatedCache.size >= MAX_RELATED_CACHE) {
+    const oldest = relatedCache.keys().next().value;
+    if (oldest !== undefined) relatedCache.delete(oldest);
+  }
   relatedCache.set(node.id, result);
   return result;
 };
 
 const safeHomepage = (url: string | null | undefined): string | null => {
   const trimmed = url?.trim() ?? '';
-  return /^https?:\/\//i.test(trimmed) ? trimmed : null;
+  if (!trimmed || /\s/.test(trimmed)) return null;
+  try {
+    const parsed = new URL(trimmed);
+    return (parsed.protocol === 'http:' || parsed.protocol === 'https:') && parsed.hostname ? parsed.href : null;
+  } catch {
+    return null;
+  }
 };
 
 const repoAvatar = (node: GraphNode, size: 'sm' | 'md') =>
   avatarMarkup(node.owner, avatarUrl(node.owner_avatar_url, size === 'sm' ? 48 : 80), `avatar avatar-${size}`);
 
 const relatedItem = ({ repo, reason }: RelatedEntry): Raw =>
-  html`<button class="related-item" data-act="select" data-id="${repo.id}">
+  html`<button type="button" class="related-item" data-act="select" data-id="${repo.id}">
     ${repoAvatar(repo, 'sm')}
     <span class="related-body">
       <span class="related-title"><span class="truncate strong">${repo.name}</span>${repo.language ? html`<span class="dim small">${repo.language}</span>` : ''}</span>
@@ -157,7 +168,7 @@ export const renderDetails = (node: GraphNode, state: DetailsState): Raw => {
   const current = related[state.relatedTab];
   const emptyKey = state.relatedTab === 'similar' ? 'repoDetails.noSimilar' : state.relatedTab === 'sameTags' ? 'repoDetails.noSameTags' : 'repoDetails.noSameLang';
   const toggle = (tab: RelatedTab, label: string) =>
-    html`<button class="toggle-item" data-act="related-tab" data-tab="${tab}" aria-pressed="${state.relatedTab === tab}">${label}<span class="toggle-count tabular">${related[tab].length}</span></button>`;
+    html`<button type="button" class="toggle-item" data-act="related-tab" data-tab="${tab}" aria-pressed="${state.relatedTab === tab}">${label}<span class="toggle-count tabular">${related[tab].length}</span></button>`;
   const starredMonth = node.starred_at?.slice(0, 7);
   const updatedAge = formatRelativeAge(node.last_commit_time);
   const homepage = safeHomepage(node.homepage);
