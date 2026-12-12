@@ -237,6 +237,9 @@ export class GraphCanvas {
     window.clearTimeout(this.imageDrawTimer);
     this.imageDrawTimer = 0;
     this.imageQueue = [];
+    this.spatial.clear();
+    this.spatialSeq = -1;
+    this.textWidths.clear();
     cancelAnimationFrame(this.frame);
     this.frame = 0;
     this.resizeObserver.disconnect();
@@ -289,6 +292,8 @@ export class GraphCanvas {
     window.clearTimeout(this.imageDrawTimer);
     this.imageDrawTimer = 0;
     this.imageQueue = [];
+    this.spatial.clear();
+    this.spatialSeq = -1;
     this.clusters = new Map(clusters.map((c) => [c.id, c]));
     const colorOf = new Map(clusters.map((c) => [c.id, c.color]));
     const wedge = new Map(clusters.map((c, i) => [c.id, (i / Math.max(clusters.length, 1)) * Math.PI * 2]));
@@ -1099,18 +1104,22 @@ export class GraphCanvas {
       ctx.arcTo(px, py, px + w, py, rad);
       ctx.closePath();
     };
-    if (shadow) {
-      // Zero-blur crisp drop layer avoids expensive per-pill Canvas 2D shadowBlur stalls
-      trace(0, lineWidth * 1.5);
-      ctx.fillStyle = this.isDark ? 'rgba(0, 0, 0, 0.36)' : 'rgba(15, 23, 42, 0.08)';
-      ctx.fill();
-    }
     trace();
     ctx.fillStyle = fill;
     ctx.fill();
     ctx.strokeStyle = stroke;
     ctx.lineWidth = lineWidth;
     ctx.stroke();
+    if (shadow) {
+      // Crisp outer bottom-edge elevation rim: avoids Canvas 2D shadowBlur stalls
+      // and prevents dark bleed through translucent pill backgrounds.
+      ctx.beginPath();
+      ctx.moveTo(x + rad, y + h + lineWidth * 0.75);
+      ctx.lineTo(x + w - rad, y + h + lineWidth * 0.75);
+      ctx.strokeStyle = this.isDark ? 'rgba(0, 0, 0, 0.42)' : 'rgba(15, 23, 42, 0.1)';
+      ctx.lineWidth = lineWidth * 1.25;
+      ctx.stroke();
+    }
   }
 
   private drawClusterLabels(anchors: { id: number; name: string; color: string; x: number; y: number; count: number; focused: boolean }[], focus: FocusContext, scale: number): void {
