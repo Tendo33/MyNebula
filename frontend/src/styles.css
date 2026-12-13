@@ -590,6 +590,10 @@ html[lang='zh'] .details-summary { line-height: 1.65; }
 .details-related h3 { font-size: 14px; font-weight: 500; }
 .details-related .toggle-group { display: flex; }
 .related-list { display: flex; flex-direction: column; margin: 0 -0.5rem; }
+.related-row { display: flex; align-items: center; gap: 0.25rem; }
+.related-row > .related-item { flex: 1; min-width: 0; }
+.related-trace { flex-shrink: 0; opacity: 0.65; }
+.related-trace:hover, .related-trace:focus-visible { opacity: 1; }
 .related-item { display: flex; align-items: flex-start; gap: 0.625rem; width: 100%; padding: 0.5rem; border-radius: var(--radius); }
 .related-item:focus-visible { outline-offset: -2px; }
 .related-item:hover { background: var(--bg-hover); }

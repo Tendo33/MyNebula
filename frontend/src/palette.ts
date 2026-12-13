@@ -6,13 +6,13 @@ import { currentRoute, navigate } from './router';
 import {
   buildLanguageFacets,
   buildTagFacets,
+  createRepoRanker,
   isOperatorOnlyQuery,
   matchesClusterSearch,
   matchesFacetSearch,
   normalizeSearchQuery,
   paletteTarget,
   parseStarsThreshold,
-  rankRepoMatch,
   repoSearchMatcher,
 } from './search';
 import { hasActiveFilters, recentTimelineRange } from './filters';
@@ -117,6 +117,23 @@ const buildActions = (): ActionDef[] => {
   return defs.map(([id, label, keywords, iconName, run]) => ({ id, title: t(label), keywords, iconName, run }));
 };
 
+const facetCache = new WeakMap<
+  GraphNode[],
+  { languages: [string, number][]; tags: [string, number][] }
+>();
+
+const cachedFacetsFor = (nodes: GraphNode[]) => {
+  let entry = facetCache.get(nodes);
+  if (!entry) {
+    entry = {
+      languages: buildLanguageFacets(nodes, Number.POSITIVE_INFINITY),
+      tags: buildTagFacets(nodes, Number.POSITIVE_INFINITY),
+    };
+    facetCache.set(nodes, entry);
+  }
+  return entry;
+};
+
 export const buildResults = (
   nodes: GraphNode[],
   clusters: ClusterInfo[],
@@ -138,9 +155,10 @@ export const buildResults = (
   const facetsOff = parseStarsThreshold(norm) !== null || isOperatorOnlyQuery(norm);
   if (filter === 'all' || filter === 'repos') {
     const match = repoSearchMatcher(norm);
+    const rank = createRepoRanker(norm);
     nodes
       .filter((n) => match(n, searchText?.get(n.id)))
-      .map((n) => ({ n, s: rankRepoMatch(n, norm) }))
+      .map((n) => ({ n, s: rank(n) }))
       .sort((a, b) => b.s - a.s || b.n.stargazers_count - a.n.stargazers_count)
       .slice(0, 20)
       .forEach(({ n }) =>
@@ -153,13 +171,14 @@ export const buildResults = (
       results.push({ type: 'cluster', id: c.id, title: c.name || t('search.cluster_fallback_name', { id: c.id }), subtitle: c.description, meta: t('search.repo_count', { count: c.repo_count }), data: c }),
     );
   }
-  if (filter === 'all' || filter === 'languages') {
-    buildLanguageFacets(nodes, Number.POSITIVE_INFINITY).filter(([l]) => matchesFacetSearch(l, norm)).slice(0, 5).forEach(([l, count]) =>
+  const facets = filter === 'all' || filter === 'languages' || filter === 'tags' ? cachedFacetsFor(nodes) : null;
+  if (facets && (filter === 'all' || filter === 'languages')) {
+    facets.languages.filter(([l]) => matchesFacetSearch(l, norm)).slice(0, 5).forEach(([l, count]) =>
       results.push({ type: 'language', id: l, title: l, subtitle: t('search.filter_by_language', { language: l }), meta: t('search.repo_count', { count }) }),
     );
   }
-  if (filter === 'all' || filter === 'tags') {
-    buildTagFacets(nodes, Number.POSITIVE_INFINITY).filter(([tag]) => matchesFacetSearch(tag, norm)).slice(0, 5).forEach(([tag, count]) =>
+  if (facets && (filter === 'all' || filter === 'tags')) {
+    facets.tags.filter(([tag]) => matchesFacetSearch(tag, norm)).slice(0, 5).forEach(([tag, count]) =>
       results.push({ type: 'tag', id: tag, title: tag, subtitle: t('search.filter_by_tag', { tag }), meta: t('search.repo_count', { count }) }),
     );
   }

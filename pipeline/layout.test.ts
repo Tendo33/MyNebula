@@ -5,6 +5,8 @@ import { annotateEdgeSignals, ensureLayout, type Edge } from './graph.ts';
 import { computeLayout } from './layout.ts';
 import { buildWeightedAdjacency, computeBridgeRepos, discoverSemanticNeighborhood, findStrongestPath } from '../frontend/src/graph/path.ts';
 import { readGraphLink, writeGraphLink } from '../frontend/src/graph/route.ts';
+import { buildTagFacets, createRepoRanker } from '../frontend/src/search.ts';
+import { emptyFilters, facetNodes } from '../frontend/src/filters.ts';
 import type { GraphNode } from '../frontend/src/types.ts';
 import type { Repo, State } from './sync.ts';
 
@@ -148,6 +150,28 @@ describe('computeBridgeRepos and findStrongestPath', () => {
     const discovered = discoverSemanticNeighborhood(1, adj, 5);
     expect(discovered.map((d) => d.id)).toEqual([4, 5]);
     expect(discovered[0].via.sort()).toEqual([2, 3]);
+    expect(discovered[0].viaCount).toBe(2);
+    expect(discovered[1].viaCount).toBe(1);
+  });
+
+  it('deduplicates overlapping ai_tags and topics per repo in buildTagFacets and computes contextual bridge counts', () => {
+    const nodes: GraphNode[] = [
+      { id: 1, full_name: 'a/one', name: 'one', owner: 'a', html_url: '', stargazers_count: 100, language: 'Python', cluster_id: 0, star_list_ids: [], topics: ['LLM', 'agent'], ai_tags: ['llm', 'Agent'] },
+      { id: 2, full_name: 'a/two', name: 'two', owner: 'a', html_url: '', stargazers_count: 50, language: 'Rust', cluster_id: 1, star_list_ids: [], topics: ['llm'], ai_tags: [] },
+    ];
+    const facets = buildTagFacets(nodes, 10);
+    const llmEntry = facets.find(([k]) => k.toLowerCase() === 'llm');
+    expect(llmEntry?.[1]).toBe(2);
+    const agentEntry = facets.find(([k]) => k.toLowerCase() === 'agent');
+    expect(agentEntry?.[1]).toBe(1);
+
+    const rank = createRepoRanker('one');
+    expect(rank(nodes[0])).toBeGreaterThan(rank(nodes[1]));
+
+    const bridgeIds = new Set([1, 2]);
+    const filters = { ...emptyFilters(), languages: new Set(['Python']), bridgesOnly: true };
+    const ctxBridges = facetNodes(nodes, [], filters, 'bridges', bridgeIds).filter((n) => bridgeIds.has(n.id));
+    expect(ctxBridges.map((n) => n.id)).toEqual([1]);
   });
 });
 

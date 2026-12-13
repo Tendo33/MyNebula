@@ -75,12 +75,13 @@ export const facetNodes = (
   nodes: GraphNode[],
   timeline: TimelinePoint[],
   filters: Filters,
-  except: 'clusters' | 'lists' | 'languages',
+  except: 'clusters' | 'lists' | 'languages' | 'bridges',
   bridgeIds?: ReadonlySet<number>,
 ): GraphNode[] => {
   const base = { ...filters, query: '' };
   if (except === 'clusters') return filterNodes(nodes, timeline, { ...base, clusters: new Set(), subcluster: null }, new Map(), bridgeIds);
   if (except === 'lists') return filterNodes(nodes, timeline, { ...base, lists: new Set() }, new Map(), bridgeIds);
+  if (except === 'bridges') return filterNodes(nodes, timeline, { ...base, bridgesOnly: false }, new Map(), bridgeIds);
   return filterNodes(nodes, timeline, { ...base, languages: new Set() }, new Map(), bridgeIds);
 };
 

@@ -136,6 +136,7 @@
     "reason_semantic": "{{pct}}% match",
     "reason_semantic_signal": "semantic {{pct}}%",
     "reason_via": "via {{names}}",
+    "trace_path": "Trace 2-hop path on graph",
     "bridges": "Bridges",
     "view_in_graph": "Open in graph"
   },

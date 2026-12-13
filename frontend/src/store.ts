@@ -69,6 +69,7 @@ class Store {
   bridgeByNode = new Map<number, BridgeInfo>();
   bridgeIds = new Set<number>();
   normalizedTagsByNode = new Map<number, ReadonlySet<string>>();
+  nodesByTag = new Map<string, GraphNode[]>();
   nodesByLanguage = new Map<string, GraphNode[]>();
   private searchText = new Map<number, string>();
   private visibleCache: { filters: Filters; data: GraphPayload; nodes: GraphNode[] } | null = null;
@@ -126,6 +127,15 @@ class Store {
     this.normalizedTagsByNode = new Map(
       nodes.map((node) => [node.id, new Set([...(node.ai_tags ?? []), ...(node.topics ?? [])].map(normalizeTag).filter(Boolean))]),
     );
+    const byTag = new Map<string, GraphNode[]>();
+    for (const node of nodes) {
+      for (const tag of this.normalizedTagsByNode.get(node.id) ?? []) {
+        let bucket = byTag.get(tag);
+        if (!bucket) byTag.set(tag, (bucket = []));
+        bucket.push(node);
+      }
+    }
+    this.nodesByTag = byTag;
     const byLang = new Map<string, GraphNode[]>();
     for (const node of nodes) {
       if (!node.language) continue;

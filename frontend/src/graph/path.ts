@@ -264,6 +264,8 @@ export interface DiscoveryCandidate {
   id: number;
   score: number;
   via: number[];
+  /** Total count of shared 1-hop semantic neighbors supporting this 2-hop candidate. */
+  viaCount: number;
 }
 
 /**
@@ -305,12 +307,20 @@ export const discoverSemanticNeighborhood = (
       data.via.sort((a, b) => b.contrib - a.contrib || a.id - b.id);
       // Small bonus for being supported by >= 2 independent intermediate neighbors
       const multiPathBoost = data.via.length >= 2 ? 1.15 : 1;
+      const rawScore = data.score * multiPathBoost;
       return {
         id,
-        score: Math.round(data.score * multiPathBoost * 1000) / 1000,
+        rawScore,
+        viaCount: data.via.length,
         via: data.via.slice(0, 3).map((v) => v.id),
       };
     })
-    .sort((a, b) => b.score - a.score || b.via.length - a.via.length || a.id - b.id)
-    .slice(0, limit);
+    .sort((a, b) => b.rawScore - a.rawScore || b.viaCount - a.viaCount || a.id - b.id)
+    .slice(0, limit)
+    .map(({ id, rawScore, via, viaCount }) => ({
+      id,
+      score: Math.round(rawScore * 1000) / 1000,
+      via,
+      viaCount,
+    }));
 };

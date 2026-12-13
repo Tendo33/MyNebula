@@ -44,9 +44,13 @@ describe('search', () => {
     expect(detailTopicLabels(['a', 'b', 'c', 'd', 'e'], []).map((item) => item.label)).toEqual(['a', 'b', 'c', 'd']);
   });
 
-  it('pools ai tags and topics into one facet', () => {
-    const facets = buildTagFacets([node(1, { ai_tags: ['rag'], topics: ['rag'] }), node(2, { topics: ['cli'] })]);
+  it('pools ai tags and topics into one facet without double-counting per repo', () => {
+    const facets = buildTagFacets([
+      node(1, { ai_tags: ['rag'], topics: ['rag'] }),
+      node(2, { topics: ['rag', 'cli'] }),
+    ]);
     expect(facets[0]).toEqual(['rag', 2]);
+    expect(facets[1]).toEqual(['cli', 1]);
   });
 
   it('normalizes tags like the pipeline', () => {

@@ -58,85 +58,158 @@ export const moveRelatedItem = (event: KeyboardEvent, root: HTMLElement): boolea
   return arrowListNav(event, '.related-item', list);
 };
 
-type RelatedEntry = { repo: GraphNode; reason?: string };
+type SimilarRaw = {
+  repo: GraphNode;
+  score: number;
+  signals?: import('../types').EdgeSignals;
+  sharedTags: string[];
+  sameList: boolean;
+};
+
+type DiscoverRaw = {
+  repo: GraphNode;
+  viaNames: string[];
+  viaCount: number;
+};
+
+type SameTagRaw = {
+  repo: GraphNode;
+  overlap: string[];
+};
+
+interface RelatedNodeCache {
+  similar?: SimilarRaw[];
+  discover?: DiscoverRaw[];
+  sameTags?: SameTagRaw[];
+  sameLang?: GraphNode[];
+}
 
 const MAX_RELATED_CACHE = 250;
 let relatedCacheData: GraphPayload | null = null;
-const relatedCache = new Map<number, Record<RelatedTab, RelatedEntry[]>>();
+const relatedCache = new Map<number, RelatedNodeCache>();
 
-export const relatedFor = (node: GraphNode): Record<RelatedTab, RelatedEntry[]> => {
+const getCacheBucket = (nodeId: number): RelatedNodeCache => {
   if (store.data !== relatedCacheData) {
     relatedCacheData = store.data;
     relatedCache.clear();
   }
-  const hit = relatedCache.get(node.id);
-  if (hit) return hit;
+  let bucket = relatedCache.get(nodeId);
+  if (!bucket) {
+    if (relatedCache.size >= MAX_RELATED_CACHE) {
+      const oldest = relatedCache.keys().next().value;
+      if (oldest !== undefined) relatedCache.delete(oldest);
+    }
+    bucket = {};
+    relatedCache.set(nodeId, bucket);
+  }
+  return bucket;
+};
 
+const computeSimilar = (node: GraphNode): SimilarRaw[] => {
   const emptySet: ReadonlySet<string> = new Set();
   const nodeTags = store.normalizedTagsByNode.get(node.id) ?? emptySet;
   const lists = new Set(node.star_list_ids.filter((lid) => lid !== UNCATEGORIZED_LIST_ID));
-
-  const similar: RelatedEntry[] = (store.weightedAdjacency.get(node.id) ?? []).flatMap(({ id, weight: score, signals }) => {
+  return (store.weightedAdjacency.get(node.id) ?? []).flatMap(({ id, weight: score, signals }) => {
     const repo = store.nodeById.get(id);
     if (!repo) return [];
     const otherTags = store.normalizedTagsByNode.get(repo.id) ?? emptySet;
-    const shared = [...otherTags].filter((tag) => nodeTags.has(tag)).slice(0, 2).join(', ');
+    const sharedTags = [...otherTags].filter((tag) => nodeTags.has(tag)).slice(0, 2);
     const sameList = signals ? Boolean(signals.list) : repo.star_list_ids.some((lid) => lists.has(lid));
-    const pct = Math.max(1, Math.min(99, Math.round(score * 100)));
-    if (signals) {
-      const parts: string[] = [];
-      if (signals.sem && signals.sem > 0) parts.push(t('repoDetails.reason_semantic_signal', { pct: Math.round(signals.sem * 100) }));
-      if (shared) parts.push(shared);
-      if (sameList) parts.push(t('repoDetails.reason_list'));
-      if (!parts.length && signals.lang) parts.push(t('repoDetails.reason_lang_only'));
-      return [{ repo, reason: parts.join(' · ') || t('repoDetails.reason_semantic', { pct }) }];
-    }
-    const meta = [shared, sameList ? t('repoDetails.reason_list') : ''].filter(Boolean).join(' · ');
-    return [{ repo, reason: meta || t('repoDetails.reason_semantic', { pct }) }];
+    return [{ repo, score, signals, sharedTags, sameList }];
   });
+};
 
-  const sameTags: RelatedEntry[] = nodeTags.size
-    ? store.nodes
-        .filter((n) => n.id !== node.id)
-        .map((n) => {
-          const other = store.normalizedTagsByNode.get(n.id) ?? emptySet;
-          if (!other.size) return { repo: n, overlap: [] as string[], ratio: 0 };
-          const overlap: string[] = [];
-          for (const tag of nodeTags) if (other.has(tag)) overlap.push(tag);
-          return { repo: n, overlap, ratio: overlap.length / Math.max(Math.min(nodeTags.size, other.size), 1) };
-        })
-        .filter(({ overlap, ratio }) => overlap.length >= 1 && ratio >= 0.25)
-        .sort((a, b) => b.overlap.length - a.overlap.length || b.ratio - a.ratio || b.repo.stargazers_count - a.repo.stargazers_count)
-        .slice(0, 10)
-        .map(({ repo, overlap }) => ({ repo, reason: overlap.slice(0, 3).join(', ') }))
-    : [];
-
-  const sameLang: RelatedEntry[] = node.language
-    ? (store.nodesByLanguage.get(node.language) ?? [])
-        .filter((n) => n.id !== node.id)
-        .slice(0, 10)
-        .map((repo) => ({ repo }))
-    : [];
-
-  const discover: RelatedEntry[] = discoverSemanticNeighborhood(node.id, store.weightedAdjacency, 10).flatMap(({ id, via }) => {
+const computeDiscover = (node: GraphNode): DiscoverRaw[] =>
+  discoverSemanticNeighborhood(node.id, store.weightedAdjacency, 10).flatMap(({ id, via, viaCount }) => {
     const repo = store.nodeById.get(id);
     if (!repo) return [];
     const viaNames = via
       .map((vid) => store.nodeById.get(vid)?.name)
       .filter((name): name is string => Boolean(name))
-      .slice(0, 2)
-      .join(', ');
-    return [{ repo, reason: viaNames ? t('repoDetails.reason_via', { names: viaNames }) : undefined }];
+      .slice(0, 2);
+    return [{ repo, viaNames, viaCount }];
   });
 
-  const result = { similar, discover, sameTags, sameLang };
-  if (relatedCache.size >= MAX_RELATED_CACHE) {
-    const oldest = relatedCache.keys().next().value;
-    if (oldest !== undefined) relatedCache.delete(oldest);
+/** Uses the inverted `store.nodesByTag` index so tag overlap avoids scanning the entire graph. */
+const computeSameTags = (node: GraphNode): SameTagRaw[] => {
+  const nodeTags = store.normalizedTagsByNode.get(node.id);
+  if (!nodeTags?.size) return [];
+  const candidates = new Map<number, { repo: GraphNode; overlap: string[] }>();
+  for (const tag of nodeTags) {
+    for (const cand of store.nodesByTag.get(tag) ?? []) {
+      if (cand.id === node.id) continue;
+      let entry = candidates.get(cand.id);
+      if (!entry) {
+        entry = { repo: cand, overlap: [] };
+        candidates.set(cand.id, entry);
+      }
+      entry.overlap.push(tag);
+    }
   }
-  relatedCache.set(node.id, result);
-  return result;
+  return [...candidates.values()]
+    .map(({ repo, overlap }) => {
+      const otherSize = store.normalizedTagsByNode.get(repo.id)?.size ?? overlap.length;
+      const ratio = overlap.length / Math.max(Math.min(nodeTags.size, otherSize), 1);
+      return { repo, overlap, ratio };
+    })
+    .filter(({ overlap, ratio }) => overlap.length >= 1 && ratio >= 0.25)
+    .sort((a, b) => b.overlap.length - a.overlap.length || b.ratio - a.ratio || b.repo.stargazers_count - a.repo.stargazers_count)
+    .slice(0, 10)
+    .map(({ repo, overlap }) => ({ repo, overlap: overlap.slice(0, 3) }));
 };
+
+const computeSameLang = (node: GraphNode): GraphNode[] =>
+  node.language
+    ? (store.nodesByLanguage.get(node.language) ?? []).filter((n) => n.id !== node.id).slice(0, 10)
+    : [];
+
+type RelatedEntry = { repo: GraphNode; reason?: string; traceable?: boolean };
+
+const formatRelatedTab = (node: GraphNode, tab: RelatedTab): RelatedEntry[] => {
+  const bucket = getCacheBucket(node.id);
+  if (tab === 'similar') {
+    const raw = (bucket.similar ??= computeSimilar(node));
+    return raw.map(({ repo, score, signals, sharedTags, sameList }) => {
+      const shared = sharedTags.join(', ');
+      const pct = Math.max(1, Math.min(99, Math.round(score * 100)));
+      if (signals) {
+        const parts: string[] = [];
+        if (signals.sem && signals.sem > 0) parts.push(t('repoDetails.reason_semantic_signal', { pct: Math.round(signals.sem * 100) }));
+        if (shared) parts.push(shared);
+        if (sameList) parts.push(t('repoDetails.reason_list'));
+        if (!parts.length && signals.lang) parts.push(t('repoDetails.reason_lang_only'));
+        return { repo, reason: parts.join(' · ') || t('repoDetails.reason_semantic', { pct }) };
+      }
+      const meta = [shared, sameList ? t('repoDetails.reason_list') : ''].filter(Boolean).join(' · ');
+      return { repo, reason: meta || t('repoDetails.reason_semantic', { pct }) };
+    });
+  }
+  if (tab === 'discover') {
+    const raw = (bucket.discover ??= computeDiscover(node));
+    return raw.map(({ repo, viaNames, viaCount }) => {
+      const names = viaNames.join(', ');
+      const extra = viaCount > viaNames.length ? ` +${viaCount - viaNames.length}` : '';
+      return {
+        repo,
+        reason: names ? `${t('repoDetails.reason_via', { names })}${extra}` : undefined,
+        traceable: true,
+      };
+    });
+  }
+  if (tab === 'sameTags') {
+    const raw = (bucket.sameTags ??= computeSameTags(node));
+    return raw.map(({ repo, overlap }) => ({ repo, reason: overlap.join(', ') }));
+  }
+  const raw = (bucket.sameLang ??= computeSameLang(node));
+  return raw.map((repo) => ({ repo }));
+};
+
+export const relatedFor = (node: GraphNode): Record<RelatedTab, RelatedEntry[]> => ({
+  similar: formatRelatedTab(node, 'similar'),
+  discover: formatRelatedTab(node, 'discover'),
+  sameTags: formatRelatedTab(node, 'sameTags'),
+  sameLang: formatRelatedTab(node, 'sameLang'),
+});
 
 const safeHomepage = (url: string | null | undefined): string | null => {
   const trimmed = url?.trim() ?? '';
@@ -152,8 +225,8 @@ const safeHomepage = (url: string | null | undefined): string | null => {
 const repoAvatar = (node: GraphNode, size: 'sm' | 'md') =>
   avatarMarkup(node.owner, avatarUrl(node.owner_avatar_url, size === 'sm' ? 48 : 80), `avatar avatar-${size}`);
 
-const relatedItem = ({ repo, reason }: RelatedEntry): Raw =>
-  html`<button type="button" class="related-item" data-act="select" data-id="${repo.id}">
+const relatedItem = ({ repo, reason, traceable }: RelatedEntry, allowTrace: boolean): Raw => {
+  const btn = html`<button type="button" class="related-item" data-act="select" data-id="${repo.id}">
     ${repoAvatar(repo, 'sm')}
     <span class="related-body">
       <span class="related-title"><span class="truncate strong">${repo.name}</span>${repo.language ? html`<span class="dim small">${repo.language}</span>` : ''}</span>
@@ -162,6 +235,12 @@ const relatedItem = ({ repo, reason }: RelatedEntry): Raw =>
     </span>
     <span class="related-stars dim small tabular">${compactCount(repo.stargazers_count)}</span>
   </button>`;
+  if (!traceable || !allowTrace) return btn;
+  return html`<div class="related-row">
+    ${btn}
+    <button type="button" class="btn btn-ghost btn-icon btn-sm related-trace" data-act="trace-discover" data-id="${repo.id}" title="${t('repoDetails.trace_path')}" aria-label="${t('repoDetails.trace_path')}">${icon('route')}</button>
+  </div>`;
+};
 
 export interface DetailsState {
   relatedTab: RelatedTab;
@@ -191,8 +270,15 @@ export const renderDetails = (node: GraphNode, state: DetailsState): Raw => {
   const topics = detailTopicLabels(node.topics ?? [], node.ai_tags ?? []);
   const selectedTopic = state.topic?.trim().toLowerCase() ?? '';
   const summary = (node.ai_summary || node.description || '').trim();
-  const related = relatedFor(node);
-  const current = related[state.relatedTab];
+  const current = formatRelatedTab(node, state.relatedTab);
+  const bucket = getCacheBucket(node.id);
+  const tabCount = (tab: RelatedTab): number | null => {
+    if (tab === state.relatedTab) return current.length;
+    if (tab === 'similar') return (store.weightedAdjacency.get(node.id) ?? []).length;
+    if (tab === 'sameLang') return node.language ? Math.min(10, Math.max(0, (store.nodesByLanguage.get(node.language)?.length ?? 0) - 1)) : 0;
+    if (tab === 'discover') return bucket.discover ? bucket.discover.length : null;
+    return bucket.sameTags ? bucket.sameTags.length : null;
+  };
   const emptyKey =
     state.relatedTab === 'similar'
       ? 'repoDetails.noSimilar'
@@ -201,8 +287,10 @@ export const renderDetails = (node: GraphNode, state: DetailsState): Raw => {
         : state.relatedTab === 'sameTags'
           ? 'repoDetails.noSameTags'
           : 'repoDetails.noSameLang';
-  const toggle = (tab: RelatedTab, label: string) =>
-    html`<button type="button" class="toggle-item" data-act="related-tab" data-tab="${tab}" aria-pressed="${state.relatedTab === tab}">${label}<span class="toggle-count tabular">${related[tab].length}</span></button>`;
+  const toggle = (tab: RelatedTab, label: string) => {
+    const count = tabCount(tab);
+    return html`<button type="button" class="toggle-item" data-act="related-tab" data-tab="${tab}" aria-pressed="${state.relatedTab === tab}">${label}${count != null ? html`<span class="toggle-count tabular">${count}</span>` : ''}</button>`;
+  };
   const starredMonth = node.starred_at?.slice(0, 7);
   const updatedAge = formatRelativeAge(node.last_commit_time);
   const homepage = safeHomepage(node.homepage);
@@ -282,7 +370,7 @@ export const renderDetails = (node: GraphNode, state: DetailsState): Raw => {
           ${toggle('sameLang', t('repoDetails.sameLang'))}
         </div>
         <div class="related-panel content-swap">
-          ${current.length ? html`<div class="related-list">${current.map(relatedItem)}</div>` : html`<p class="muted small related-empty">${t(emptyKey)}</p>`}
+          ${current.length ? html`<div class="related-list">${current.map((entry) => relatedItem(entry, Boolean(state.pathAction)))}</div>` : html`<p class="muted small related-empty">${t(emptyKey)}</p>`}
         </div>
       </section>
     </div>

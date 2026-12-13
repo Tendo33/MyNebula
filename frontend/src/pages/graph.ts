@@ -259,7 +259,7 @@ export const mountGraph = (root: HTMLElement): (() => void) => {
     });
     canvas.canvas.setAttribute('role', 'img');
     canvas.canvas.setAttribute('aria-label', t('graph.canvas_label'));
-    canvas.setData(store.data.nodes, store.data.edges, store.data.clusters);
+    canvas.setData(store.data.nodes, store.data.edges, store.data.clusters, store.data.cluster_edges);
     applyingRoute = true;
     const routePath = applyRoute(currentRoute());
     pathPickFrom = null;
@@ -361,11 +361,16 @@ export const mountGraph = (root: HTMLElement): (() => void) => {
     const clusterMap = new Map(store.data.clusters.map((c) => [c.id, c]));
     const listMap = new Map(store.data.star_lists.map((l) => [l.id, l]));
     const months = monthsFromTimeRange(store.data.timeline, filters.timeRange);
+    const activeSubcluster = filters.subcluster
+      ? store.data.clusters.flatMap((c) => c.subclusters ?? []).find((s) => s.id === filters.subcluster)
+      : null;
     region.innerHTML = html`
       ${[...filters.clusters].sort((a, b) => a - b).map((id) => {
         const c = clusterMap.get(id);
         return c ? html`<span class="chip chip-on stage-chip" title="${c.name}"><span class="dot" style="--dot:${c.color}"></span><span class="truncate">${c.name}</span><button type="button" class="chip-x" data-act="toggle-cluster" data-id="${id}" aria-label="${t('common.clear_filter')}">${icon('x')}</button></span>` : '';
       })}
+      ${activeSubcluster ? html`<span class="chip chip-on stage-chip" title="${activeSubcluster.name}"><span class="truncate">${activeSubcluster.name}</span><button type="button" class="chip-x" data-act="toggle-subcluster" data-id="${activeSubcluster.id}" aria-label="${t('common.clear_filter')}">${icon('x')}</button></span>` : ''}
+      ${filters.bridgesOnly ? html`<span class="chip chip-on stage-chip">${icon('route')}<span class="truncate">${t('graph.bridges')}</span><button type="button" class="chip-x" data-act="toggle-bridges" aria-label="${t('common.clear_filter')}">${icon('x')}</button></span>` : ''}
       ${[...filters.lists].sort().map((id) => {
         const label = id === UNCATEGORIZED_LIST_ID ? t('graph.uncategorized') : (listMap.get(id)?.name ?? id);
         return html`<span class="chip chip-on stage-chip" title="${label}">${icon('folder')}<span class="truncate">${label}</span><button type="button" class="chip-x" data-act="toggle-list" data-id="${id}" aria-label="${t('common.clear_filter')}">${icon('x')}</button></span>`;
@@ -488,7 +493,7 @@ export const mountGraph = (root: HTMLElement): (() => void) => {
     const languages = [...langCounts].filter(([l, c]) => c > 0 || filters.languages.has(l)).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
 
     const activeSingleCluster = filters.clusters.size === 1 ? [...filters.clusters][0] : null;
-    const bridgeCount = store.bridgeIds.size;
+    const bridgeCount = facetNodes(data.nodes, data.timeline, filters, 'bridges', store.bridgeIds).filter((n) => store.bridgeIds.has(n.id)).length;
 
     el('[data-region="panels"]').innerHTML = html`
       ${clusters.length ? section('clusters', t('graph.clusters'), filters.clusters.size + (filters.bridgesOnly ? 1 : 0), 'clear-clusters', clusters, ({ cluster }) => filters.clusters.has(cluster.id), ({ cluster, count }) => {
@@ -853,6 +858,12 @@ export const mountGraph = (root: HTMLElement): (() => void) => {
         writeRoute(null);
       },
       'clear-path': () => clearPath(),
+      'trace-discover': (btn) => {
+        const targetId = Number(btn.dataset.id);
+        if (!Number.isFinite(targetId) || store.selectedId == null || targetId === store.selectedId) return;
+        applyPathPair([store.selectedId, targetId], true);
+        writeRoute(pathPair);
+      },
       'select-hop': (btn) => {
         const id = Number(btn.dataset.id);
         if (!Number.isFinite(id)) return;
@@ -922,6 +933,28 @@ export const mountGraph = (root: HTMLElement): (() => void) => {
   );
 
   const onKey = (e: KeyboardEvent) => {
+    // Modal guard: while the shortcuts dialog is open, pause all background graph shortcuts and trap Tab inside it.
+    if (showShortcuts) {
+      if (e.key === 'Escape' || e.key === '?') {
+        e.preventDefault();
+        showShortcuts = false;
+        renderShortcuts();
+        return;
+      }
+      if (e.key === 'Tab') {
+        const dialog = root.querySelector<HTMLElement>('.shortcuts-dialog');
+        const focusables = dialog ? [...dialog.querySelectorAll<HTMLElement>('button, [href], [tabindex]:not([tabindex="-1"])')] : [];
+        if (focusables.length) {
+          e.preventDefault();
+          const curIdx = focusables.indexOf(document.activeElement as HTMLElement);
+          const nextIdx = e.shiftKey
+            ? (curIdx <= 0 ? focusables.length - 1 : curIdx - 1)
+            : (curIdx + 1) % focusables.length;
+          focusables[nextIdx].focus();
+        }
+      }
+      return;
+    }
     const tab = moveRelatedTab(e);
     if (tab) {
       details.relatedTab = tab;

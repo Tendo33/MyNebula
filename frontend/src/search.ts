@@ -231,21 +231,26 @@ export const repoSearchMatcher = (query: string | null | undefined) => {
   };
 };
 
-export const rankRepoMatch = (repo: GraphNode, query: string): number => {
+/** Pre-parses a search query once so ranking many candidate repos avoids repeated regex/token parsing. */
+export const createRepoRanker = (query: string): ((repo: GraphNode) => number) => {
   const norm = normalizeSearchQuery(query);
-  if (!norm) return 0;
+  if (!norm) return () => 0;
   const { terms } = parseParts(norm);
-  if (!terms.length) return 1;
-  const name = repo.name.toLowerCase();
-  const full = repo.full_name.toLowerCase();
-  const lang = (repo.language ?? '').toLowerCase();
-  const tags = [...(repo.topics ?? []), ...(repo.ai_tags ?? [])].map((v) => v.trim().toLowerCase());
-  let score = name === norm ? 120 : name.startsWith(norm) ? 90 : name.includes(norm) ? 70 : full.includes(norm) ? 55 : 0;
-  for (const t of terms) {
-    score += name === t ? 60 : name.startsWith(t) ? 40 : name.includes(t) ? 28 : full.includes(t) ? 20 : tags.includes(t) ? 24 : lang === t ? 18 : 5;
-  }
-  return score;
+  if (!terms.length) return () => 1;
+  return (repo: GraphNode): number => {
+    const name = repo.name.toLowerCase();
+    const full = repo.full_name.toLowerCase();
+    const lang = (repo.language ?? '').toLowerCase();
+    const tags = [...(repo.topics ?? []), ...(repo.ai_tags ?? [])].map((v) => v.trim().toLowerCase());
+    let score = name === norm ? 120 : name.startsWith(norm) ? 90 : name.includes(norm) ? 70 : full.includes(norm) ? 55 : 0;
+    for (const t of terms) {
+      score += name === t ? 60 : name.startsWith(t) ? 40 : name.includes(t) ? 28 : full.includes(t) ? 20 : tags.includes(t) ? 24 : lang === t ? 18 : 5;
+    }
+    return score;
+  };
 };
+
+export const rankRepoMatch = (repo: GraphNode, query: string): number => createRepoRanker(query)(repo);
 
 export const matchesRepoSearch = (repo: GraphNode, query: string | null | undefined, text?: string): boolean =>
   repoSearchMatcher(query)(repo, text);
@@ -270,8 +275,26 @@ const countFacets = (values: Iterable<string>, limit: number): [string, number][
 export const buildLanguageFacets = (nodes: GraphNode[], limit = 10): [string, number][] =>
   countFacets(nodes.map((n) => n.language).filter((l): l is string => Boolean(l)), limit);
 
-export const buildTagFacets = (nodes: GraphNode[], limit = 20): [string, number][] =>
-  countFacets(nodes.flatMap((n) => [...(n.ai_tags ?? []), ...(n.topics ?? [])]), limit);
+/** Count distinct repositories per normalized tag so overlap between `ai_tags` and `topics` is never double-counted. */
+export const buildTagFacets = (nodes: GraphNode[], limit = 20): [string, number][] => {
+  const counts = new Map<string, number>();
+  const display = new Map<string, string>();
+  for (const n of nodes) {
+    const seen = new Set<string>();
+    for (const raw of [...(n.ai_tags ?? []), ...(n.topics ?? [])]) {
+      const trimmed = raw.trim();
+      const key = normalizeTag(trimmed);
+      if (!key || seen.has(key)) continue;
+      seen.add(key);
+      if (!display.has(key)) display.set(key, trimmed);
+      counts.set(key, (counts.get(key) ?? 0) + 1);
+    }
+  }
+  const sorted = [...counts.entries()]
+    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+    .map(([key, count]): [string, number] => [display.get(key) ?? key, count]);
+  return Number.isFinite(limit) ? sorted.slice(0, limit) : sorted;
+};
 
 export const detailTopicLabels = (topics: string[] = [], tags: string[] = []): { label: string; filterable: boolean }[] => {
   const topicKeys = new Set(topics.map((v) => v.trim().toLowerCase()).filter(Boolean));

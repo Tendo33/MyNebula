@@ -136,6 +136,7 @@
     "reason_semantic": "相似度 {{pct}}%",
     "reason_semantic_signal": "语义 {{pct}}%",
     "reason_via": "经由 {{names}}",
+    "trace_path": "在图谱上高亮二跳路径",
     "bridges": "跨领域桥梁",
     "view_in_graph": "在图谱中查看"
   },

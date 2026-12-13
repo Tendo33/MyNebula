@@ -12,7 +12,7 @@ import {
 
 import { LAYOUT_PHYSICS } from '../../../shared/graph-contract';
 import { avatarUrl } from '../html';
-import type { ClusterInfo, GraphEdge, GraphNode } from '../types';
+import type { ClusterEdge, ClusterInfo, GraphEdge, GraphNode } from '../types';
 import { pathEdgeKey } from './path';
 import { SpatialGrid } from './spatial';
 import {
@@ -137,6 +137,7 @@ export class GraphCanvas {
   private links: SimLink[] = [];
   private overview = new Set<SimLink>();
   private clusterHighways: { a: number; b: number; weight: number; count: number }[] = [];
+  private filteredHighways: { visible: ReadonlySet<number>; items: { a: number; b: number; weight: number; count: number }[] } | null = null;
   private clusterOf = new Map<number, number | null>();
   private clusters = new Map<number, ClusterInfo>();
   private sim: Simulation<SimNode, SimLink> | null = null;
@@ -152,6 +153,7 @@ export class GraphCanvas {
   private hullCache: { id: number; name: string; color: string; hull: { x: number; y: number }[]; cx: number; cy: number; count: number }[] | null = null;
   private spatial = new SpatialGrid<SimNode>(80);
   private spatialSeq = -1;
+  private spatialSettledBuilt = false;
   private drawSeq = 0;
   private textWidths = new Map<string, number>();
   private settled = false;
@@ -301,7 +303,7 @@ export class GraphCanvas {
     }
   };
 
-  setData(nodes: GraphNode[], edges: GraphEdge[], clusters: ClusterInfo[]): void {
+  setData(nodes: GraphNode[], edges: GraphEdge[], clusters: ClusterInfo[], clusterEdges?: readonly ClusterEdge[]): void {
     this.sim?.stop();
     this.settled = this.coasting = this.nodesAnimating = false;
     cancelAnimationFrame(this.frame);
@@ -312,6 +314,8 @@ export class GraphCanvas {
     this.imageQueue = [];
     this.spatial.clear();
     this.spatialSeq = -1;
+    this.spatialSettledBuilt = false;
+    this.filteredHighways = null;
     this.clusters = new Map(clusters.map((c) => [c.id, c]));
     const colorOf = new Map(clusters.map((c) => [c.id, c.color]));
     const wedge = new Map(clusters.map((c, i) => [c.id, (i / Math.max(clusters.length, 1)) * Math.PI * 2]));
@@ -350,21 +354,25 @@ export class GraphCanvas {
       .filter(([s, t]) => this.nodeById.has(s) && this.nodeById.has(t))
       .map(([s, t, weight]) => ({ source: this.nodeById.get(s)!, target: this.nodeById.get(t)!, sourceId: s, targetId: t, weight }));
     this.overview = buildOverviewLinks(this.links);
-    const hwMap = new Map<string, { a: number; b: number; weight: number; count: number }>();
-    for (const l of this.links) {
-      const ca = l.source.cluster_id;
-      const cb = l.target.cluster_id;
-      if (ca == null || cb == null || ca === cb) continue;
-      const lo = Math.min(ca, cb);
-      const hi = Math.max(ca, cb);
-      const k = `${lo}:${hi}`;
-      const prev = hwMap.get(k);
-      if (prev) {
-        prev.weight += l.weight;
-        prev.count += 1;
-      } else hwMap.set(k, { a: lo, b: hi, weight: l.weight, count: 1 });
+    if (clusterEdges && clusterEdges.length > 0) {
+      this.clusterHighways = clusterEdges.map(([a, b, weight, count]) => ({ a, b, weight, count }));
+    } else {
+      const hwMap = new Map<string, { a: number; b: number; weight: number; count: number }>();
+      for (const l of this.links) {
+        const ca = l.source.cluster_id;
+        const cb = l.target.cluster_id;
+        if (ca == null || cb == null || ca === cb) continue;
+        const lo = Math.min(ca, cb);
+        const hi = Math.max(ca, cb);
+        const k = `${lo}:${hi}`;
+        const prev = hwMap.get(k);
+        if (prev) {
+          prev.weight += l.weight;
+          prev.count += 1;
+        } else hwMap.set(k, { a: lo, b: hi, weight: l.weight, count: 1 });
+      }
+      this.clusterHighways = [...hwMap.values()].sort((x, y) => y.weight - x.weight).slice(0, 36);
     }
-    this.clusterHighways = [...hwMap.values()].sort((x, y) => y.weight - x.weight).slice(0, 36);
     this.linkStylesReady = false;
     this.hullCache = null;
     this.userInteracted = false;
@@ -795,9 +803,11 @@ export class GraphCanvas {
   private hitTest(x: number, y: number): SimNode | null {
     const pad = Math.min(14, Math.max(3, 6 / Math.max(this.transform.k, 0.05)));
     if (this.nodes.length >= 64) {
-      if (this.spatialSeq !== this.drawSeq) {
-        this.spatial.rebuild(this.nodes, (n) => this.place(n));
+      const staticReady = this.settled && !this.coasting && this.spatialSettledBuilt;
+      if (!staticReady && this.spatialSeq !== this.drawSeq) {
+        this.spatial.rebuild(this.nodes, (n) => (this.settled && !this.coasting ? { x: n.x ?? 0, y: n.y ?? 0 } : this.place(n)));
         this.spatialSeq = this.drawSeq;
+        this.spatialSettledBuilt = this.settled && !this.coasting;
       }
       return this.spatial.findNearest(
         x,
@@ -867,6 +877,7 @@ export class GraphCanvas {
         g.moved = true;
         this.bakeDrift();
         this.settled = false;
+        this.spatialSettledBuilt = false;
         this.hullCache = null;
         const sim = this.ensureSimulation();
         if (this.reduceMotion) sim.stop();
@@ -1100,11 +1111,16 @@ export class GraphCanvas {
         n.drawY = p.y;
       }
     }
-    const anchors = pathActive ? [] : this.drawHulls(focus, tf.k);
-    if (!pathActive && focus.selectedId === undefined && tf.k < 0.65 && anchors.length >= 2) {
-      this.drawClusterHighways(anchors, focus, tf.k);
+    const hulls = this.settled ? (this.hullCache ??= this.computeClusterHulls(focus.visible)) : this.computeClusterHulls(focus.visible);
+    const anchors = pathActive ? [] : this.drawHulls(hulls, focus, tf.k);
+    const macroHighwaysActive = !pathActive && focus.selectedId === undefined && tf.k < 0.65 && hulls.length >= 2;
+    if (macroHighwaysActive) {
+      this.drawClusterHighways(hulls, focus, tf.k);
     }
-    this.drawLinks({ ...focus, showTrajectories: this.view.showTrajectories, clusterOf: this.clusterOf }, view);
+    const macroLinkFade = macroHighwaysActive && this.view.showTrajectories && tf.k < 0.55
+      ? Math.max(0.22, (tf.k - 0.25) / 0.3)
+      : 1;
+    this.drawLinks({ ...focus, showTrajectories: this.view.showTrajectories, clusterOf: this.clusterOf }, view, macroLinkFade);
     const emphasized: SimNode[] = [];
     const labelCandidates: SimNode[] = [];
     for (const node of this.nodes) {
@@ -1157,36 +1173,64 @@ export class GraphCanvas {
     return out;
   }
 
+  private getActiveHighways(visible: ReadonlySet<number>): { a: number; b: number; weight: number; count: number }[] {
+    if (visible.size >= this.nodes.length) return this.clusterHighways;
+    if (this.filteredHighways && this.filteredHighways.visible === visible) {
+      return this.filteredHighways.items;
+    }
+    const hwMap = new Map<string, { a: number; b: number; weight: number; count: number }>();
+    for (const l of this.links) {
+      if (!visible.has(l.sourceId) || !visible.has(l.targetId)) continue;
+      const ca = l.source.cluster_id;
+      const cb = l.target.cluster_id;
+      if (ca == null || cb == null || ca === cb) continue;
+      const lo = Math.min(ca, cb);
+      const hi = Math.max(ca, cb);
+      const k = `${lo}:${hi}`;
+      const prev = hwMap.get(k);
+      if (prev) {
+        prev.weight += l.weight;
+        prev.count += 1;
+      } else hwMap.set(k, { a: lo, b: hi, weight: l.weight, count: 1 });
+    }
+    const items = [...hwMap.values()].sort((x, y) => y.weight - x.weight || y.count - x.count).slice(0, 36);
+    this.filteredHighways = { visible, items };
+    return items;
+  }
+
   /** Macro zoom-out LOD: curved inter-cluster highway arcs weighted by cross-domain bridge volume. */
   private drawClusterHighways(
-    anchors: { id: number; x: number; y: number; color: string }[],
+    hulls: { id: number; cx: number; cy: number; color: string }[],
     focus: FocusContext,
     scale: number,
   ): void {
-    if (!this.clusterHighways.length || !this.view.showTrajectories) return;
-    const anchorById = new Map(anchors.map((a) => [a.id, a]));
+    if (!this.view.showTrajectories) return;
+    const highways = this.getActiveHighways(focus.visible);
+    if (!highways.length) return;
+    const centroidById = new Map(hulls.map((h) => [h.id, h]));
     const fade = Math.max(0, Math.min(1, (0.65 - scale) / 0.35));
     if (fade <= 0.02) return;
     const focusedCluster = focusClusterId(focus);
     const { ctx } = this;
     ctx.save();
-    for (const hw of this.clusterHighways) {
-      const a = anchorById.get(hw.a);
-      const b = anchorById.get(hw.b);
+    for (const hw of highways) {
+      const a = centroidById.get(hw.a);
+      const b = centroidById.get(hw.b);
       if (!a || !b) continue;
       const emphasized = focusedCluster != null && (focusedCluster === hw.a || focusedCluster === hw.b);
       if (focusedCluster != null && !emphasized) continue;
-      const mx = (a.x + b.x) / 2;
-      const my = (a.y + b.y) / 2;
-      const dx = b.x - a.x;
-      const dy = b.y - a.y;
+      const mx = (a.cx + b.cx) / 2;
+      const my = (a.cy + b.cy) / 2;
+      const dx = b.cx - a.cx;
+      const dy = b.cy - a.cy;
       const cpx = mx - dy * 0.14;
       const cpy = my + dx * 0.14;
+      const focusColor = focusedCluster === hw.b ? b.color : a.color;
       ctx.beginPath();
-      ctx.moveTo(a.x, a.y);
-      ctx.quadraticCurveTo(cpx, cpy, b.x, b.y);
+      ctx.moveTo(a.cx, a.cy);
+      ctx.quadraticCurveTo(cpx, cpy, b.cx, b.cy);
       ctx.strokeStyle = emphasized
-        ? hexAlpha(a.color, 0.38 * fade)
+        ? hexAlpha(focusColor, 0.42 * fade)
         : this.isDark
           ? `rgba(255, 255, 255, ${(0.12 * fade).toFixed(3)})`
           : `rgba(0, 0, 0, ${(0.1 * fade).toFixed(3)})`;
@@ -1196,11 +1240,14 @@ export class GraphCanvas {
     ctx.restore();
   }
 
-  private drawHulls(focus: FocusContext, scale: number) {
+  private drawHulls(
+    hulls: { id: number; name: string; color: string; hull: { x: number; y: number }[]; cx: number; cy: number; count: number }[],
+    focus: FocusContext,
+    scale: number,
+  ) {
     const anchors: { id: number; name: string; color: string; x: number; y: number; count: number; focused: boolean }[] = [];
     const focusedCluster = focusClusterId(focus);
     if (focus.selectedId !== undefined && focusedCluster == null) return anchors;
-    const hulls = this.settled ? (this.hullCache ??= this.computeClusterHulls(focus.visible)) : this.computeClusterHulls(focus.visible);
     const { ctx } = this;
     for (const item of hulls) {
       const isFocused = focusedCluster === item.id;
@@ -1347,7 +1394,7 @@ export class GraphCanvas {
     ctx.restore();
   }
 
-  private drawLinks(context: LinkContext, view: Box): void {
+  private drawLinks(context: LinkContext, view: Box, macroAlphaScale = 1): void {
     const { ctx } = this;
     const pathEdges = this.view.pathEdges;
     const pathActive = Boolean(pathEdges && pathEdges.size > 0);
@@ -1386,7 +1433,7 @@ export class GraphCanvas {
       const y2 = l.target.drawY!;
       const bulge = Math.hypot(x2 - x1, y2 - y1) * 0.1;
       if (this.width > 0 && (Math.max(x1, x2) + bulge < view.x0 || Math.min(x1, x2) - bulge > view.x1 || Math.max(y1, y2) + bulge < view.y0 || Math.min(y1, y2) - bulge > view.y1)) continue;
-      const rawAlpha = Math.min(l.source.fade, l.target.fade, 1) ** 0.5;
+      const rawAlpha = Math.min(l.source.fade, l.target.fade, 1) ** 0.5 * macroAlphaScale;
       if (rawAlpha <= 0) continue;
       const alpha = Math.round(rawAlpha * 10) / 10;
       const { color, width } = l.stroke!;
