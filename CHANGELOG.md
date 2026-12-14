@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.10.0] - 2026-12-14
+
+### Added
+- **Offline Persistent Layout & Shared Graph Contract**: Extracted `shared/graph-contract.ts` shared across pipeline and frontend, precomputed `layout_coords` with staged incremental `layout_key` caching (0 drift on unchanged syncs), and deferred `d3-force` hydration until first node drag for instant 0ms cold-start rendering.
+- **Macro Zoom-Out LOD & Multi-Signal Graph Intelligence**: Exported `cluster_edges` for filter- and hover-aware inter-cluster highway arcs when zoomed out, explainable edge signals (`sem`/`tag`/`list`/`lang`), Guimera-Amaral participation-weighted bridge repos, Jaccard-stable 2-level subclusters, and binary-heap Dijkstra strongest paths.
+- **2-Hop Semantic Discovery (`Discover` Tab)**: Added degree-damped personalized 2-hop recommendations (`discoverSemanticNeighborhood`) with shared-neighbor explanations and one-click 2-hop path tracing on the graph.
+
+### Improved & Fixed
+- **Performance, Search & Accessibility**: Added virtualized Graph list rendering, viewport-culled idle drift, static settled spatial index reuse, inverted tag index & locale-safe lazy details cache, per-repo tag deduplication in `buildTagFacets`, WeakMap-cached Command Palette facets, removable subcluster/bridge filter chips, full `?sub=`/`?bridges=1` URL sync, and modal focus trapping for the `?` shortcuts dialog.
+
 ## [2.9.0] - 2026-12-12
 
 ### Added
