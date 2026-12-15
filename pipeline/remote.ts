@@ -414,13 +414,19 @@ export const fallbackTags = (repo: Repo, lang: Lang): string[] => {
   return [...repo.name.replace(/[-_]/g, ' ').split(/\s+/).filter(Boolean).slice(0, 1), generic];
 };
 
-class ApiHttpError extends Error {
+export class ApiHttpError extends Error {
   readonly status: number;
   constructor(status: number, body: string) {
     super(`HTTP ${status}: ${body}`);
     this.status = status;
   }
 }
+
+export const isAuthError = (err: unknown): boolean => {
+  if (err instanceof ApiHttpError) return err.status === 401 || err.status === 403;
+  const msg = err instanceof Error ? err.message : String(err);
+  return /^HTTP (401|403)\b/.test(msg);
+};
 
 export const isSplittableEmbedError = (err: unknown): boolean => {
   if (err instanceof ApiHttpError) return err.status === 400 || err.status === 413 || err.status === 422;
@@ -515,13 +521,24 @@ export const ai = (settings: Settings) => {
     return slots.map((vec) => vec!);
   };
 
+  let llmAuthRejected = false;
+  const noteLlmAuthRejected = (err: unknown) => {
+    if (llmAuthRejected) return;
+    llmAuthRejected = true;
+    const msg = err instanceof Error ? err.message : String(err);
+    log(`::warning::LLM_API_KEY rejected (${msg}); skipping remaining LLM calls and keeping metadata/tag fallbacks`);
+  };
+
   return {
+    isLlmAuthRejected: () => llmAuthRejected,
+
     async embed(texts: string[]): Promise<(number[] | null)[]> {
       const chunkSize = Math.max(1, Math.min(settings.embedBatchSize || 32, settings.batchSize || 100));
       return embedWithSplit(texts, embedRequest, chunkSize);
     },
 
     async summarize(repo: Repo, readme: string | null | undefined): Promise<[string, string[]] | null> {
+      if (llmAuthRejected) return null;
       const zh = lang === 'zh';
       const context = [zh ? `仓库名称: ${repo.full_name}` : `Repository: ${repo.full_name}`];
       if (repo.language) context.push((zh ? '主要语言: ' : 'Primary language: ') + repo.language);
@@ -532,12 +549,17 @@ export const ai = (settings: Settings) => {
         const [summary, tags] = parseSummaryJson(await complete(SUMMARY_SYSTEM[lang], SUMMARY_PROMPT[lang].replace('{context}', () => context.join('\n'))));
         return summary ? [summary, tags.length ? tags : fallbackTags(repo, lang)] : null;
       } catch (err) {
+        if (isAuthError(err)) {
+          noteLlmAuthRejected(err);
+          return null;
+        }
         log(`Summary failed for ${repo.full_name}:`, String(err));
         return null;
       }
     },
 
     async nameCluster(repos: Repo[], existing: string[]): Promise<[string, string, string[]] | null> {
+      if (llmAuthRejected) return null;
       const topics = repos.map((r) => normalizeTags(r.ai_tags, r.topics));
       const languages = repos.map((r) => r.language ?? '');
       try {
@@ -561,6 +583,10 @@ export const ai = (settings: Settings) => {
           return [sanitizeClusterName(parts[0]), parts[1].trim(), keywords];
         }
       } catch (err) {
+        if (isAuthError(err)) {
+          noteLlmAuthRejected(err);
+          return null;
+        }
         log('Cluster naming failed:', String(err));
       }
       return null;

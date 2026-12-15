@@ -15,7 +15,7 @@ import { gunzipSync, gzipSync } from 'node:zlib';
 import { deduplicateNames, detectCommunities, detectSubclusters, GROUP_ALGO, matchPrevious, tagNames, type ClusterInfo } from './cluster.ts';
 import { analyze, atomicWrite, decodeF32, encodeF32, ensureLayout, normalizeTags, writeSite, type Analysis, type GraphIndex } from './graph.ts';
 import type { Lang } from './prompts.ts';
-import { ai, embeddingText, github, pool } from './remote.ts';
+import { ai, embeddingText, github, isAuthError, pool } from './remote.ts';
 
 const CACHE_VERSION = 1;
 const log = (...args: unknown[]) => console.log(new Date().toISOString(), ...args);
@@ -365,8 +365,8 @@ const fetchStars = async (state: State, settings: Settings, full: boolean): Prom
  */
 export const enrich = async (state: State, settings: Settings, keys: string[]): Promise<number> => {
   if (!keys.length) return 0;
-  const wantsSummary = Boolean(settings.llmApiKey);
-  const wantsEmbedding = Boolean(settings.embeddingApiKey);
+  let wantsSummary = Boolean(settings.llmApiKey);
+  let wantsEmbedding = Boolean(settings.embeddingApiKey);
   if (!wantsSummary && !wantsEmbedding) {
     log('No LLM or embedding key: repos stay metadata-only and link by topics, lists, and language');
     return 0;
@@ -383,7 +383,9 @@ export const enrich = async (state: State, settings: Settings, keys: string[]): 
   let failed = 0;
   let attemptedEmbed = 0;
   let summaryFailed = 0;
+  let embedAuthRejected = false;
   for (let start = 0; start < pending.length; start += settings.batchSize) {
+    if (!wantsSummary && !wantsEmbedding) break;
     const batch = pending.slice(start, start + settings.batchSize).map((k) => state.repos[k]);
     const readmes = await gh.readmes(
       batch.map((r) => r.full_name),
@@ -400,6 +402,7 @@ export const enrich = async (state: State, settings: Settings, keys: string[]): 
           summaryFailed += 1;
         }
       });
+      if (model.isLlmAuthRejected()) wantsSummary = false;
     }
     if (wantsEmbedding) {
       const unembedded = batch.filter((repo) => !repo.embedding?.length);
@@ -414,7 +417,14 @@ export const enrich = async (state: State, settings: Settings, keys: string[]): 
           });
         } catch (err) {
           failed += unembedded.length;
-          log(`Embedding batch failed (${unembedded.length} repos):`, String(err));
+          if (isAuthError(err)) {
+            embedAuthRejected = true;
+            wantsEmbedding = false;
+            const msg = err instanceof Error ? err.message : String(err);
+            log(`::warning::EMBEDDING_API_KEY rejected (${msg}); preserving cached vectors and linking unembedded repos by metadata`);
+          } else {
+            log(`Embedding batch failed (${unembedded.length} repos):`, String(err));
+          }
         }
       }
     }
@@ -422,7 +432,7 @@ export const enrich = async (state: State, settings: Settings, keys: string[]): 
     log(`Enriched ${Math.min(start + batch.length, pending.length)}/${pending.length}`);
   }
   if (summaryFailed) log(`${summaryFailed} repos failed to summarize and will be retried next run`);
-  if (wantsEmbedding && attemptedEmbed > 0 && failed === attemptedEmbed) {
+  if (!embedAuthRejected && wantsEmbedding && attemptedEmbed > 0 && failed === attemptedEmbed) {
     throw new Error('Every embedding batch failed; check EMBEDDING_* settings');
   }
   return failed;

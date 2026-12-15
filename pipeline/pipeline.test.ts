@@ -611,6 +611,50 @@ describe('end to end', () => {
     }
   });
 
+  it('degrades gracefully without throwing when LLM and embedding keys return HTTP 401', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'nebula-401-'));
+    const state = syntheticState();
+    delete state.repos['1'].embedding;
+    delete state.repos['2'].embedding;
+    const originalFetch = globalThis.fetch;
+    let llmCalls = 0;
+    let embedCalls = 0;
+    globalThis.fetch = (async (input: string | URL | Request) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+      if (url.includes('/readme')) return new Response('# Test README', { status: 200 });
+      if (url.includes('/chat/completions')) {
+        llmCalls += 1;
+        return new Response('{"message":"Token is invalid."}', { status: 401 });
+      }
+      if (url.includes('/embeddings')) {
+        embedCalls += 1;
+        return new Response('{"message":"Token is invalid."}', { status: 401 });
+      }
+      return new Response('not found', { status: 404 });
+    }) as typeof fetch;
+    try {
+      const cfg = {
+        ...settings(),
+        cachePath: join(dir, 'cache.json.gz'),
+        batchSize: 1,
+        llmConcurrency: 1,
+        llmApiKey: 'expired-llm-key',
+        embeddingApiKey: 'expired-embed-key',
+        llmBaseUrl: 'https://api.example.test/v1',
+        embeddingBaseUrl: 'https://api.example.test/v1',
+      };
+      const failed = await enrich(state, cfg, ['1', '2']);
+      // Batch 1 hits 401 on both endpoints and disables both keys before batch 2 runs.
+      expect(failed).toBe(1);
+      expect(llmCalls).toBe(1);
+      expect(embedCalls).toBe(1);
+      // Previously cached embeddings stay intact.
+      expect(state.repos['3'].embedding?.length).toBeGreaterThan(0);
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
   it('links and clusters a site built without any model key', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'nebula-'));
     const state = syntheticState();
