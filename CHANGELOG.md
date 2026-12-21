@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.10.1] - 2026-12-21
+
+### Fixed
+- **Graceful Pipeline Auth Degradation**: Handle HTTP `401`/`403` responses from LLM and embedding providers gracefully so scheduled syncs degrade cleanly instead of aborting.
+
 ## [2.10.0] - 2026-12-14
 
 ### Added
