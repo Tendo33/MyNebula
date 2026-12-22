@@ -4,32 +4,40 @@ import { createHash } from 'node:crypto';
 import { mkdirSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 
-import { SCORING_WEIGHTS, type EdgeSignals } from '../shared/graph-contract.ts';
+import { LAYOUT_ALGO_VERSION, META_WEIGHTS, SCORING_WEIGHTS, type EdgeSignals } from '../shared/graph-contract.ts';
 import { CLUSTER_COLORS, normalizeTag } from './synonyms.ts';
 import { computeLayout, computeLayoutKey } from './layout.ts';
 import type { Repo, State } from './sync.ts';
 
 export { CLUSTER_COLORS, normalizeTag, type EdgeSignals };
 
-const SEMANTIC_WEIGHT = SCORING_WEIGHTS.semantic;
-const TAG_OVERLAP_WEIGHT = SCORING_WEIGHTS.tag;
-const STAR_LIST_WEIGHT = SCORING_WEIGHTS.list;
-const LANGUAGE_WEIGHT = SCORING_WEIGHTS.language;
-const META_TOTAL = TAG_OVERLAP_WEIGHT + STAR_LIST_WEIGHT + LANGUAGE_WEIGHT;
-const EDGE_K = 8;
+const META_TOTAL = META_WEIGHTS.tag + META_WEIGHTS.list + META_WEIGHTS.language;
+const EDGE_K = 6;
+/** Every repo keeps this many neighbours even below the cutoff, so none opens to a single related repo. */
+const MIN_NEIGHBOURS = 3;
+/** Sets the cutoff: about this many pairs per repo clear it. */
+const THRESHOLD_K = 8;
 const THRESHOLD_SAMPLE = 200;
 const IVF_THRESHOLD = 600;
 const SKETCH_DIM = 64;
 const IVF_RERANK = 40;
-const GRAPH_ALGO = 1;
+const GRAPH_ALGO = 2;
+/** Rebuild from scratch once the library has grown or shrunk this much since tag rarity was measured. */
+const TAG_DRIFT = 0.12;
 const UNCATEGORIZED_LIST_ID = 'uncategorized';
 
 export type Edge = [number, number, number];
 export type AnnotatedEdge = [number, number, number, EdgeSignals];
+export interface TagStats {
+  total: number;
+  counts: Record<string, number>;
+}
 export interface GraphIndex {
-  version: 2;
+  version: 3;
   dim: number;
   mean_f32?: string;
+  /** Tag counts at the last full build. Frozen like the mean so incremental scores stay comparable. */
+  tag_stats: TagStats;
   repo_keys: Record<string, string>;
   sample_ids: number[];
   top_k: [number, [number, number][]][];
@@ -88,11 +96,33 @@ export const normalizeTags = (...sources: (string[] | null | undefined)[]): stri
   return out;
 };
 
-export const tagOverlap = (left: string[], right: string[], leftSet: ReadonlySet<string> = new Set(left)): number => {
-  if (!left.length || !right.length) return 0;
-  let inter = 0;
-  for (const tag of right) if (leftSet.has(tag)) inter += 1;
-  return inter ? inter / (inter + 2 * (left.length + right.length - 2 * inter)) : 0;
+export const countTags = (repoTags: string[][]): TagStats => {
+  const counts = new Map<string, number>();
+  for (const tags of repoTags) for (const tag of tags) counts.set(tag, (counts.get(tag) ?? 0) + 1);
+  return { total: repoTags.length, counts: Object.fromEntries(counts) };
+};
+
+/** Squared rarity of a tag: 1 when a single repo has it, near 0 when most of the library does. */
+const tagRarity = ({ total, counts }: TagStats, tag: string): number => {
+  const count = Object.hasOwn(counts, tag) ? counts[tag] : 1;
+  const span = Math.log(Math.max(2, total));
+  // A tag every repo shares still counts a little, so a tiny or uniform library is not left unlinked.
+  return Math.max(0.05, Math.log(Math.max(2, total) / count) / span) ** 2;
+};
+
+/** Cosine similarity of two tag lists weighted by rarity, so sharing `ocr` says more than sharing `ai`. */
+export const tagOverlap = (left: string[], right: string[], stats: TagStats): number => {
+  const inLeft = new Set(left);
+  let shared = 0;
+  let leftSum = 0;
+  let rightSum = 0;
+  for (const tag of left) leftSum += tagRarity(stats, tag);
+  for (const tag of right) {
+    const rarity = tagRarity(stats, tag);
+    rightSum += rarity;
+    if (inLeft.has(tag)) shared += rarity;
+  }
+  return shared ? Math.min(1, shared / Math.sqrt(leftSum * rightSum)) : 0;
 };
 
 const f32Buf = new Float32Array(1);
@@ -183,7 +213,7 @@ class TopKTable {
       for (let rank = 0; rank < count; rank += 1) {
         const slot = base + order[rank];
         const w = this.w[slot];
-        if (w <= 0 || (w < threshold && rank > 0)) break;
+        if (w <= 0 || (w < threshold && rank >= MIN_NEIGHBOURS)) break;
         const j = this.idx[slot];
         const [s, t] = ids[i] < ids[j] ? [ids[i], ids[j]] : [ids[j], ids[i]];
         pairs.set(`${s}:${t}`, [s, t, Math.round(w * 1e4) / 1e4]);
@@ -201,7 +231,7 @@ class TopKTable {
   }
 }
 
-const prepare = (repos: Repo[], overrideMean?: Float32Array) => {
+const prepare = (repos: Repo[], overrideMean?: Float32Array, frozenTags?: TagStats) => {
   const n = repos.length;
   const dim = repos.find((r) => r.embedding?.length)?.embedding?.length ?? 0;
   const unit = new Float32Array(n * dim);
@@ -261,17 +291,25 @@ const prepare = (repos: Repo[], overrideMean?: Float32Array) => {
   const normTagsPerRepo: string[][] = new Array(n);
   const flatTags: number[] = [];
 
+  for (let i = 0; i < n; i += 1) normTagsPerRepo[i] = normalizeTags(repos[i].ai_tags, repos[i].topics);
+  const tagStats = frozenTags ?? countTags(normTagsPerRepo);
+  const rarity: number[] = [];
+  const raritySum = new Float64Array(n);
+
   for (let i = 0; i < n; i += 1) {
     const repo = repos[i];
-    const tags = normalizeTags(repo.ai_tags, repo.topics);
-    normTagsPerRepo[i] = tags;
+    const tags = normTagsPerRepo[i];
     tagStart[i] = flatTags.length;
     tagLen[i] = tags.length;
     let bloom = 0n;
     if (tags.length) {
       const ids = tags.map((tag) => {
         let tid = tagDict.get(tag);
-        if (tid === undefined) tagDict.set(tag, (tid = tagDict.size));
+        if (tid === undefined) {
+          tagDict.set(tag, (tid = tagDict.size));
+          rarity.push(tagRarity(tagStats, tag));
+        }
+        raritySum[i] += rarity[tid];
         bloom |= 1n << BigInt(tid & 63);
         return tid;
       });
@@ -292,7 +330,7 @@ const prepare = (repos: Repo[], overrideMean?: Float32Array) => {
       else (overflowLists[i] ??= new Set()).add(list);
     }
     listMask[i] = mask;
-    const cap = (tags.length ? TAG_OVERLAP_WEIGHT : 0) + (repo.star_list_ids.length ? STAR_LIST_WEIGHT : 0) + (langId[i] >= 0 ? LANGUAGE_WEIGHT : 0);
+    const cap = (tags.length ? SCORING_WEIGHTS.tag : 0) + (repo.star_list_ids.length ? SCORING_WEIGHTS.list : 0);
     maxMeta[i] = embedded[i] ? cap : 1;
   }
   const tagIds = Uint32Array.from(flatTags);
@@ -305,18 +343,18 @@ const prepare = (repos: Repo[], overrideMean?: Float32Array) => {
     let b = tagStart[j];
     const aEnd = a + li;
     const bEnd = b + lj;
-    let inter = 0;
+    let shared = 0;
     while (a < aEnd && b < bEnd) {
       const va = tagIds[a];
       const vb = tagIds[b];
       if (va === vb) {
-        inter += 1;
+        shared += rarity[va];
         a += 1;
         b += 1;
       } else if (va < vb) a += 1;
       else b += 1;
     }
-    return inter ? inter / (inter + 2 * (li + lj - 2 * inter)) : 0;
+    return shared ? Math.min(1, shared / Math.sqrt(raritySum[i] * raritySum[j])) : 0;
   };
 
   const combine = (i: number, j: number, dot: number) => {
@@ -324,16 +362,15 @@ const prepare = (repos: Repo[], overrideMean?: Float32Array) => {
     if (!sharedList && overflowLists[i] && overflowLists[j]) {
       for (const id of overflowLists[i]!) if (overflowLists[j]!.has(id)) { sharedList = 1; break; }
     }
-    const sem = embedded[i] === 1 && embedded[j] === 1;
-    const blended =
-      (sem ? SEMANTIC_WEIGHT * Math.max(0, dot) : 0) +
-      TAG_OVERLAP_WEIGHT * intTagOverlap(i, j) +
-      STAR_LIST_WEIGHT * sharedList +
-      LANGUAGE_WEIGHT * +(langId[i] >= 0 && langId[i] === langId[j]);
-    return f32(Math.min(1, sem ? blended : blended / META_TOTAL));
+    const tags = intTagOverlap(i, j);
+    if (embedded[i] === 1 && embedded[j] === 1) {
+      return f32(Math.min(1, SCORING_WEIGHTS.semantic * Math.max(0, dot) + SCORING_WEIGHTS.tag * tags + SCORING_WEIGHTS.list * sharedList));
+    }
+    const sameLanguage = +(langId[i] >= 0 && langId[i] === langId[j]);
+    return f32(Math.min(1, (META_WEIGHTS.tag * tags + META_WEIGHTS.list * sharedList + META_WEIGHTS.language * sameLanguage) / META_TOTAL));
   };
 
-  return { n, dim, embCount: count, unit, mean, embedded, maxMeta, normTagsPerRepo, combine };
+  return { n, dim, embCount: count, unit, mean, embedded, maxMeta, normTagsPerRepo, tagStats, combine };
 };
 
 const cosine = (unit: Float32Array, dim: number, i: number, j: number): number => {
@@ -393,7 +430,7 @@ export const scorePairs = (repos: Repo[]): Scores => {
 const thresholdFromUpper = (upper: number[], m: number): number => {
   if (m < 3) return 0.5;
   const sorted = [...upper].sort((a, b) => a - b);
-  const q = Math.max(0.05, Math.min(0.98, 1 - Math.max(1, Math.min(EDGE_K, m - 1)) / (m - 1)));
+  const q = Math.max(0.05, Math.min(0.98, 1 - Math.max(1, Math.min(THRESHOLD_K, m - 1)) / (m - 1)));
   const pos = (sorted.length - 1) * q;
   const lo = Math.floor(pos);
   return sorted[lo] + (sorted[Math.min(lo + 1, sorted.length - 1)] - sorted[lo]) * (pos - lo);
@@ -651,7 +688,7 @@ const repoKey = (repo: Repo): string => {
 };
 
 const linkRepos = (repos: Repo[], repoKeys: Record<string, string>): { edges: Edge[]; index: GraphIndex } => {
-  const { n, dim, embCount, unit, mean, embedded, maxMeta, normTagsPerRepo, combine } = prepare(repos);
+  const { n, dim, embCount, unit, mean, embedded, maxMeta, normTagsPerRepo, tagStats, combine } = prepare(repos);
   const ids = repos.map((r) => r.id);
   const table = new TopKTable(ids);
   const m = Math.min(n, THRESHOLD_SAMPLE);
@@ -685,7 +722,7 @@ const linkRepos = (repos: Repo[], repoKeys: Record<string, string>): { edges: Ed
       }
       // Only prune when BOTH endpoints have embeddings; otherwise combine divides metadata by META_TOTAL (up to 1.0).
       if (embedded[i] === 1 && embedded[j] === 1 && table.len[i] === EDGE_K && table.len[j] === EDGE_K) {
-        const cap = f32(Math.min(1, SEMANTIC_WEIGHT * Math.max(0, dot) + Math.min(maxMeta[i], maxMeta[j])));
+        const cap = f32(Math.min(1, SCORING_WEIGHTS.semantic * Math.max(0, dot) + Math.min(maxMeta[i], maxMeta[j])));
         if (cap < Math.min(table.worstW[i], table.worstW[j])) return;
       }
       const w = combine(i, j, dot);
@@ -697,9 +734,10 @@ const linkRepos = (repos: Repo[], repoKeys: Record<string, string>): { edges: Ed
   return {
     edges: table.toEdges(threshold),
     index: {
-      version: 2,
+      version: 3,
       dim,
       ...(dim > 0 ? { mean_f32: encodeF32(mean) } : {}),
+      tag_stats: tagStats,
       repo_keys: repoKeys,
       sample_ids: ids.slice(0, m),
       top_k: table.export(),
@@ -711,7 +749,8 @@ const linkRepos = (repos: Repo[], repoKeys: Record<string, string>): { edges: Ed
 const linkReposIncremental = (repos: Repo[], repoKeys: Record<string, string>, prev: GraphIndex): { edges: Edge[]; index: GraphIndex } | null => {
   const n = repos.length;
   const firstDim = repos.find((r) => r.embedding?.length)?.embedding?.length ?? 0;
-  if (prev.version !== 2 || n < 2 || firstDim !== prev.dim) return null;
+  if (prev.version !== 3 || n < 2 || firstDim !== prev.dim) return null;
+  if (Math.abs(n - prev.tag_stats.total) > Math.max(8, prev.tag_stats.total * TAG_DRIFT)) return null;
 
   const ids = repos.map((r) => r.id);
   const idToIdx = new Map(repos.map((r, i) => [r.id, i]));
@@ -733,7 +772,7 @@ const linkReposIncremental = (repos: Repo[], repoKeys: Record<string, string>, p
   if (dirty.size > Math.max(32, Math.floor(n * 0.12))) return null;
 
   const prevMean = firstDim > 0 && prev.mean_f32 ? decodeF32(prev.mean_f32) : undefined;
-  const { dim, unit, mean, embedded, combine } = prepare(repos, prevMean);
+  const { dim, unit, mean, embedded, combine } = prepare(repos, prevMean, prev.tag_stats);
   if (dim > 0 && prevMean?.length === dim) {
     let driftSq = 0;
     for (let d = 0; d < dim; d += 1) driftSq += (mean[d] - prevMean[d]) ** 2;
@@ -767,9 +806,10 @@ const linkReposIncremental = (repos: Repo[], repoKeys: Record<string, string>, p
   return {
     edges: table.toEdges(threshold),
     index: {
-      version: 2,
+      version: 3,
       dim,
       ...(dim > 0 && prev.mean_f32 ? { mean_f32: prev.mean_f32 } : {}),
+      tag_stats: prev.tag_stats,
       repo_keys: repoKeys,
       sample_ids: sampleIds,
       top_k: table.export(),
@@ -797,7 +837,7 @@ export const buildTimeline = (repos: Repo[]) => {
 
 export const graphKey = (repos: Repo[], precomputed?: Record<string, string>): string => {
   const hash = createHash('sha256');
-  hash.update([GRAPH_ALGO, EDGE_K, THRESHOLD_SAMPLE, SEMANTIC_WEIGHT, TAG_OVERLAP_WEIGHT, STAR_LIST_WEIGHT, LANGUAGE_WEIGHT].join('\0'));
+  hash.update([GRAPH_ALGO, EDGE_K, THRESHOLD_SAMPLE, MIN_NEIGHBOURS, THRESHOLD_K, ...Object.values(SCORING_WEIGHTS), ...Object.values(META_WEIGHTS)].join('\0'));
   for (const repo of repos) {
     hash.update('\n');
     hash.update(precomputed?.[String(repo.id)] ?? repoKey(repo));
@@ -835,18 +875,17 @@ export const annotateEdgeSignals = (
   repos: readonly Repo[],
   edges: readonly Edge[],
   fixedMean?: Float32Array,
+  fixedTags?: TagStats,
 ): AnnotatedEdge[] => {
   if (!edges.length) return [];
-  const { dim, unit, embedded, normTagsPerRepo } = prepare(repos as Repo[], fixedMean);
+  const { dim, unit, embedded, normTagsPerRepo, tagStats } = prepare(repos as Repo[], fixedMean, fixedTags);
   const indexById = new Map<number, number>();
-  const tagSets: Set<string>[] = [];
   const listSets: Set<string>[] = [];
   const langs: string[] = [];
 
   for (let i = 0; i < repos.length; i += 1) {
     const r = repos[i];
     indexById.set(r.id, i);
-    tagSets.push(new Set(normTagsPerRepo[i]));
     listSets.push(new Set(r.star_list_ids.filter((id) => id !== UNCATEGORIZED_LIST_ID)));
     langs.push(r.language?.trim().toLowerCase() ?? '');
   }
@@ -862,7 +901,7 @@ export const annotateEdgeSignals = (
       const sem = round2(Math.max(0, cosine(unit, dim, i, j)));
       if (sem > 0) signals.sem = sem;
     }
-    const tag = round2(tagOverlap(normTagsPerRepo[i], normTagsPerRepo[j], tagSets[i]));
+    const tag = round2(tagOverlap(normTagsPerRepo[i], normTagsPerRepo[j], tagStats));
     if (tag > 0) signals.tag = tag;
 
     let sharedList = 0;
@@ -896,7 +935,8 @@ export const ensureLayout = (state: State, analysis: Analysis): boolean => {
     stargazers_count: r.stargazers_count,
   }));
   const key = computeLayoutKey(layoutInputs, edges);
-  const existing = state.layout_coords;
+  // Coordinates from an older layout would hold the new forces in the old arrangement.
+  const existing = state.layout_algo === LAYOUT_ALGO_VERSION ? state.layout_coords : undefined;
   const allPresent = Boolean(
     existing &&
       layoutInputs.every((n) => {
@@ -910,6 +950,7 @@ export const ensureLayout = (state: State, analysis: Analysis): boolean => {
   const clusterIds = Object.keys(state.clusters).map(Number);
   state.layout_coords = computeLayout(layoutInputs, edges, clusterIds, existing);
   state.layout_key = key;
+  state.layout_algo = LAYOUT_ALGO_VERSION;
   return true;
 };
 
@@ -965,7 +1006,7 @@ export const writeSite = (state: State, analysis: Analysis, outputDir: string) =
   if (starLists.length && uncategorized) starLists.push({ id: UNCATEGORIZED_LIST_ID, name: 'Uncategorized', description: null, repo_count: uncategorized });
 
   const fixedMean = state.graph_index?.mean_f32 ? decodeF32(state.graph_index.mean_f32) : undefined;
-  const annotatedEdges = annotateEdgeSignals(repos, edges, fixedMean);
+  const annotatedEdges = annotateEdgeSignals(repos, edges, fixedMean, state.graph_index?.tag_stats);
 
   // Aggregate cross-community highway edges for macro zoom-out LOD
   const clusterEdgeMap = new Map<string, { a: number; b: number; weight: number; count: number }>();
@@ -1026,6 +1067,7 @@ export const writeSite = (state: State, analysis: Analysis, outputDir: string) =
     edges: annotatedEdges,
     clusters,
     ...(clusterEdges.length ? { cluster_edges: clusterEdges } : {}),
+    ...(Object.keys(state.cluster_aliases ?? {}).length ? { cluster_aliases: state.cluster_aliases } : {}),
     star_lists: starLists,
     timeline: buildTimeline(repos),
   };

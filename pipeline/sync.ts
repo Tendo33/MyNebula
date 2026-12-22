@@ -12,7 +12,7 @@ import { existsSync, readFileSync, statSync } from 'node:fs';
 import { parseArgs } from 'node:util';
 import { gunzipSync, gzipSync } from 'node:zlib';
 
-import { deduplicateNames, detectCommunities, detectSubclusters, GROUP_ALGO, matchPrevious, tagNames, type ClusterInfo } from './cluster.ts';
+import { aliasRetired, deduplicateNames, detectCommunities, detectSubclusters, GROUP_ALGO, matchPrevious, tagNames, type ClusterInfo } from './cluster.ts';
 import { analyze, atomicWrite, decodeF32, encodeF32, ensureLayout, normalizeTags, writeSite, type Analysis, type GraphIndex } from './graph.ts';
 import type { Lang } from './prompts.ts';
 import { ai, embeddingText, github, isAuthError, pool } from './remote.ts';
@@ -60,8 +60,12 @@ export interface State {
   /** `maxClusters` and the grouping algorithm used when `clusters` was last built. */
   graph_max_clusters?: number;
   graph_group_algo?: number;
+  /** Retired cluster id -> the clusters its repos moved to. */
+  cluster_aliases?: Record<string, number[]>;
   /** Persistent offline layout fingerprint + coordinates (`repoId -> [x, y]`) reused across syncs. */
   layout_key?: string;
+  /** `LAYOUT_ALGO_VERSION` the coordinates came from; a newer one starts the layout over. */
+  layout_algo?: number;
   layout_coords?: Record<string, [number, number]>;
 }
 
@@ -450,7 +454,7 @@ export const assignClusters = async (
     analysis.edges,
     settings.maxClusters,
   );
-  const matched = matchPrevious(groups, reset ? {} : state.clusters);
+  const matched = matchPrevious(groups, reset ? {} : state.clusters, reset ? [] : Object.keys(state.cluster_aliases ?? {}).map(Number));
   const byId = new Map(analysis.repos.map((r) => [r.id, r]));
   const membersOf = groups.map((g) =>
     [...g].map((id) => byId.get(id)!).sort((a, b) => b.stargazers_count - a.stargazers_count || a.full_name.localeCompare(b.full_name)),
@@ -493,7 +497,10 @@ export const assignClusters = async (
       ...(subclusters.length >= 2 ? { subclusters } : {}),
     };
   });
-  state.clusters = Object.fromEntries(deduplicateNames(entries).map(({ id, ...info }) => [String(id), info]));
+  const clusters = Object.fromEntries(deduplicateNames(entries).map(({ id, ...info }) => [String(id), info]));
+  if (reset) delete state.cluster_aliases;
+  else state.cluster_aliases = aliasRetired(state.clusters, clusters, state.cluster_aliases);
+  state.clusters = clusters;
   state.graph_max_clusters = settings.maxClusters;
   state.graph_group_algo = GROUP_ALGO;
   log(`Grouped ${analysis.repos.length} repos into ${entries.length} clusters (${matched.filter(([, p]) => p).length} reused ids)`);

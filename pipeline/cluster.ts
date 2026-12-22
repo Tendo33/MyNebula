@@ -6,6 +6,7 @@
  */
 
 import type { Edge } from './graph.ts';
+import { CLUSTER_COLORS } from './synonyms.ts';
 
 const MIN_GROUP_SIZE = 3;
 const RESOLUTIONS = [1.0, 0.8, 0.6, 0.45, 0.3, 0.2, 0.1, 0.05];
@@ -366,6 +367,7 @@ export const detectSubclusters = (
 export const matchPrevious = (
   groups: Set<number>[],
   previous: Record<string, ClusterInfo>,
+  reservedIds: readonly number[] = [],
 ): [number, ClusterInfo | null][] => {
   const prevKeys = Object.keys(previous);
   const memberToPrev = new Map<number, string>();
@@ -373,8 +375,7 @@ export const matchPrevious = (
     for (const id of previous[key].members) memberToPrev.set(id, key);
   }
   const taken = new Set<string>();
-  let nextId = Math.max(-1, ...prevKeys.map(Number)) + 1;
-  return groups.map((group) => {
+  const matched = groups.map((group): [number, ClusterInfo] | null => {
     const overlap = new Map<string, number>();
     for (const id of group) {
       const key = memberToPrev.get(id);
@@ -386,19 +387,82 @@ export const matchPrevious = (
       const score = inter / Math.max(1, group.size + previous[key].members.length - inter);
       if (score > bestScore) [bestKey, bestScore] = [key, score];
     }
-    if (bestKey !== null && bestScore >= MATCH_JACCARD) {
-      taken.add(bestKey);
-      return [Number(bestKey), previous[bestKey]];
-    }
+    if (bestKey === null || bestScore < MATCH_JACCARD) return null;
+    taken.add(bestKey);
+    return [Number(bestKey), previous[bestKey]];
+  });
+  // A group's colour is its id modulo the palette, so a new id skips colours already on the map.
+  const colours = CLUSTER_COLORS.length;
+  const used = new Set(matched.flatMap((m) => (m ? [m[0] % colours] : [])));
+  let nextId = Math.max(-1, ...prevKeys.map(Number), ...reservedIds) + 1;
+  return matched.map((m) => {
+    if (m) return m;
+    while (used.size < colours && used.has(nextId % colours)) nextId += 1;
+    used.add(nextId % colours);
     return [nextId++, null];
   });
 };
 
-/** Python-style str.title() for ASCII tags ("vector-db" -> "Vector-Db"); CJK stays as is. */
-const display = (tag: string) =>
-  /^[\x00-\x7f]*$/.test(tag) ? tag.toLowerCase().replace(/(^|[^a-z])([a-z])/g, (_, p, c) => p + c.toUpperCase()) : tag;
+/** Enough of a retired group's repos to open its old link on. */
+const ALIAS_COVERAGE = 0.5;
+/** …and any other group that took at least this share of them. */
+const ALIAS_SHARE = 0.2;
 
-/** Name each group by its most distinctive tags (frequency x inverse group frequency). */
+/**
+ * Where the repos of retired groups went, so a shared `?cluster=` link still opens them.
+ * Older aliases follow along when the groups they point at retire in turn.
+ */
+export const aliasRetired = (
+  previous: Record<string, Pick<ClusterInfo, 'members'>>,
+  current: Record<string, Pick<ClusterInfo, 'members'>>,
+  aliases: Record<string, number[]> = {},
+): Record<string, number[]> => {
+  const groupOf = new Map(Object.entries(current).flatMap(([id, c]) => c.members.map((m) => [m, Number(id)] as const)));
+  const moved = new Map<number, number[]>();
+  for (const [id, { members }] of Object.entries(previous)) {
+    if (current[id]) continue;
+    const counts = new Map<number, number>();
+    for (const m of members) {
+      const group = groupOf.get(m);
+      if (group !== undefined) counts.set(group, (counts.get(group) ?? 0) + 1);
+    }
+    const targets: number[] = [];
+    let covered = 0;
+    for (const [group, count] of [...counts].sort((a, b) => b[1] - a[1] || a[0] - b[0])) {
+      if (covered >= members.length * ALIAS_COVERAGE && count < members.length * ALIAS_SHARE) break;
+      targets.push(group);
+      covered += count;
+    }
+    moved.set(Number(id), targets);
+  }
+  const out: Record<string, number[]> = {};
+  for (const [id, targets] of [...Object.entries(aliases), ...[...moved].map(([id, t]) => [String(id), t] as const)]) {
+    const live = [...new Set(targets.flatMap((t) => (current[t] ? [t] : (moved.get(t) ?? []))))].filter((t) => current[t]);
+    if (live.length && !current[id]) out[id] = live;
+  }
+  return out;
+};
+
+const ACRONYMS = new Set('ai api asr aws cad cdn ci cli cms cpu crm css db gpu gui html http ide io ios iot json jwt k8s llm mcp ml moe nlp ocr orm pdf rag rl rlhf rpa rpc sdk seo sql sre ssh ssr tts ui ux vlm vpn yaml'.split(' '));
+const SMALL_WORDS = new Set(['to', 'of', 'and', 'for', 'in', 'with']);
+
+/** A tag as a heading: "speech-to-text" -> "Speech to Text", "ocr识别" -> "OCR识别". */
+const display = (tag: string) =>
+  tag
+    .replace(/-/g, ' ')
+    .replace(/[a-z][a-z0-9]*/gi, (word, at: number) => {
+      const lower = word.toLowerCase();
+      if (ACRONYMS.has(lower)) return lower.toUpperCase();
+      return at > 0 && SMALL_WORDS.has(lower) ? lower : word.charAt(0).toUpperCase() + word.slice(1);
+    });
+
+/** Tags that say nothing about what a group is for. */
+const GENERIC_TAGS = new Set(['ai', 'ai工具', 'ai-tools', 'awesome', 'awesome-list', 'framework', 'hacktoberfest', 'library', 'open-source', 'tool', 'tools', '开源', '开源工具']);
+
+/**
+ * Name each group by its most distinctive tag (frequency x inverse group frequency), then by the
+ * one that best describes the repositories the first leaves out. Languages and generic tags are no topic.
+ */
 export const tagNames = (groupsTags: string[][][], languages: string[][]): [string, string, string[]][] => {
   const counts = groupsTags.map((group) => {
     const c = new Map<string, number>();
@@ -407,11 +471,20 @@ export const tagNames = (groupsTags: string[][][], languages: string[][]): [stri
   });
   const spread = new Map<string, number>();
   counts.forEach((c) => c.forEach((_, t) => spread.set(t, (spread.get(t) ?? 0) + 1)));
+  const languageTags = new Set(languages.flat().filter(Boolean).map((l) => l.toLowerCase()));
+  const isTopic = (t: string) => !languageTags.has(t) && !GENERIC_TAGS.has(t);
   return groupsTags.map((group, g) => {
     const size = Math.max(1, group.length);
-    const score = (t: string) => (counts[g].get(t)! / size) * Math.log(1 + groupsTags.length / spread.get(t)!);
-    const keywords = [...counts[g].keys()].sort((a, b) => score(b) - score(a) || a.localeCompare(b)).slice(0, 5);
-    const name = keywords.slice(0, 2).map(display).join(' / ') || `${size} repos`;
+    const rank = (c: Map<string, number>) => {
+      const score = (t: string) => c.get(t)! * Math.log(1 + groupsTags.length / spread.get(t)!);
+      return [...c.keys()].sort((a, b) => score(b) - score(a) || a.localeCompare(b));
+    };
+    const ranked = rank(counts[g]);
+    const keywords = [...ranked.filter(isTopic), ...ranked.filter((t) => !isTopic(t))].slice(0, 5);
+    const rest = new Map<string, number>();
+    group.filter((tags) => !tags.includes(keywords[0])).forEach((tags) => new Set(tags).forEach((t) => rest.set(t, (rest.get(t) ?? 0) + 1)));
+    const second = rank(rest).find((t) => isTopic(t) && rest.get(t)! >= Math.max(2, size * 0.1));
+    const name = [keywords[0], second].flatMap((t) => (t ? [display(t)] : [])).join(' / ') || `${size} repos`;
     const langCounts = new Map<string, number>();
     languages[g].filter(Boolean).forEach((l) => langCounts.set(l, (langCounts.get(l) ?? 0) + 1));
     const topLangs = [...langCounts.entries()].sort((a, b) => b[1] - a[1]).slice(0, 2).map(([l]) => l);

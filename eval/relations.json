@@ -1,0 +1,295 @@
+{
+  "topics": [
+    {
+      "id": "doc-parse",
+      "theme": "knowledge",
+      "basis": "turns PDFs / scans into text, Markdown or JSON",
+      "repos": ["opendatalab/MinerU", "docling-project/docling", "magicyuan876/mineru-tianshu", "Zipstack/unstract", "datalab-to/surya", "ocrmypdf/OCRmyPDF", "Stirling-Tools/Stirling-PDF"]
+    },
+    {
+      "id": "rag",
+      "theme": "knowledge",
+      "basis": "retrieval-augmented generation engines, retrievers and embedding models",
+      "repos": ["HKUDS/LightRAG", "microsoft/graphrag", "OpenSPG/KAG", "HKUDS/RAG-Anything", "VectifyAI/PageIndex", "infiniflow/ragflow", "langflow-ai/openrag", "NirDiamant/RAG_Techniques", "FlagOpen/FlagEmbedding", "NovaSearch-Team/RAG-Retrieval"]
+    },
+    {
+      "id": "knowledge-app",
+      "theme": "knowledge",
+      "basis": "deployable question-answering apps over your own documents",
+      "repos": ["1Panel-dev/MaxKB", "dataelement/bisheng", "xerrors/Yuxi", "khoj-ai/khoj", "zhimaAi/chatwiki", "The-Vibe-Company/quivr", "Mintplex-Labs/anything-llm"]
+    },
+    {
+      "id": "search-research",
+      "theme": "knowledge",
+      "basis": "search engines and deep-research writers",
+      "repos": ["assafelovic/gpt-researcher", "InternLM/MindSearch", "searxng/searxng", "konbakuyomu/smartsearch", "zjunlp/OmniThink"]
+    },
+    {
+      "id": "graph-db",
+      "theme": "knowledge",
+      "basis": "graph databases",
+      "repos": ["neo4j/neo4j", "vesoft-inc/nebula"]
+    },
+    {
+      "id": "agent-framework",
+      "theme": "agent",
+      "basis": "libraries for building single- or multi-agent programs",
+      "repos": ["microsoft/autogen", "FoundationAgents/MetaGPT", "kyegomez/swarms", "agno-agi/agno", "pydantic/pydantic-ai", "openai/openai-agents-python", "The-Pocket/PocketFlow", "langchain-ai/deepagents", "elizaOS/eliza", "emcie-co/parlant", "FoundationAgents/OpenManus", "bytedance/deer-flow", "kaushikb11/awesome-llm-agents", "aiming-lab/AutoHarness", "lupantech/AgentFlow"]
+    },
+    {
+      "id": "agent-memory",
+      "theme": "agent",
+      "basis": "persistent memory for agents",
+      "repos": ["mem0ai/mem0", "letta-ai/letta", "topoteretes/cognee", "MemoriLabs/Memori", "NevaMind-AI/memU", "vectorize-io/hindsight", "hellangleZ/Agent-MemoryForge", "volcengine/OpenViking", "Memento-Teams/Memento", "gastownhall/beads"]
+    },
+    {
+      "id": "personal-agent",
+      "theme": "agent",
+      "basis": "self-hosted personal assistants reached through chat channels or a desktop",
+      "repos": ["openclaw/openclaw", "zeroclaw-labs/zeroclaw", "poco-ai/poco-claw", "NousResearch/hermes-agent", "liliMozi/openhanako", "feder-cr/invisible_dots"]
+    },
+    {
+      "id": "workflow",
+      "theme": "agent",
+      "basis": "visual or declarative workflow builders",
+      "repos": ["langflow-ai/langflow", "coze-dev/coze-studio", "n8n-io/n8n", "kestra-io/kestra"]
+    },
+    {
+      "id": "agent-tools",
+      "theme": "agent",
+      "basis": "give models tools and APIs to call",
+      "repos": ["PrefectHQ/fastmcp", "ComposioHQ/composio", "punkpeye/awesome-mcp-servers", "ShishirPatil/gorilla"]
+    },
+    {
+      "id": "coding-orchestration",
+      "theme": "coding",
+      "basis": "run and coordinate several coding agents",
+      "repos": ["ParadevAI/Paradev", "getpaseo/paseo", "zeronsh/zeron", "BloopAI/vibe-kanban", "multica-ai/multica", "OpenHands/OpenHands", "zhukunpenglinyutong/desktop-cc-gui", "HKUDS/AgentSpace", "coleam00/Archon", "fengshao1227/ccg-workflow"]
+    },
+    {
+      "id": "coding-method",
+      "theme": "coding",
+      "basis": "skills, specs and context rules that steer coding agents",
+      "repos": ["GanyuanRan/Aegis", "codestable/CodeStable", "numman-ali/openskills", "wshobson/agents", "msitarzewski/agency-agents", "muratcankoylan/Agent-Skills-for-Context-Engineering", "hesreallyhim/awesome-claude-code", "github/spec-kit", "codervisor/leanspec", "coleam00/context-engineering-intro", "Deepractice/PromptX"]
+    },
+    {
+      "id": "code-tools",
+      "theme": "coding",
+      "basis": "code search, review, completion and token saving for coding agents",
+      "repos": ["oraios/serena", "Egonex-AI/Understand-Anything", "alibaba/open-code-review", "TabbyML/tabby", "rtk-ai/rtk", "musistudio/claude-code-router"]
+    },
+    {
+      "id": "ai-video",
+      "theme": "creative",
+      "basis": "AI video and social content production",
+      "repos": ["hypit-ai/hypit", "waooAI/waoowaoo", "MemeCalculate/moyin-creator", "yikart/AiToEarn", "jau123/MeiGen-AI-Design-MCP", "GuanYixuan/pyJianYingDraft"]
+    },
+    {
+      "id": "ai-design",
+      "theme": "creative",
+      "basis": "design systems, slides and diagrams made with agents",
+      "repos": ["nexu-io/open-design", "Manavarya09/design-extract", "lewislulu/html-ppt-skill", "zarazhangrui/frontend-slides", "kasonye/ui-aesthetics-skill", "tt-a1i/archify"]
+    },
+    {
+      "id": "scraping",
+      "theme": "web-data",
+      "basis": "collects pages, posts or articles from websites",
+      "repos": ["firecrawl/firecrawl", "unclecode/crawl4ai", "NanmiCoder/MediaCrawler", "wechat-article/wechat-article-exporter", "imsyy/DailyHotApi", "white0dew/XiaohongshuSkills"]
+    },
+    {
+      "id": "browser-automation",
+      "theme": "web-data",
+      "basis": "drives a browser or GUI",
+      "repos": ["browser-use/browser-use", "microsoft/playwright-python", "alibaba/page-agent", "jackwener/OpenCLI", "reliefeai/browser-relay", "bytedance/UI-TARS-desktop"]
+    },
+    {
+      "id": "speech",
+      "theme": "speech",
+      "basis": "speech recognition, synthesis and realtime audio",
+      "repos": ["QuentinFuxa/WhisperLiveKit", "modelscope/FunASR", "fishaudio/fish-speech", "jamiepine/voicebox", "Huanshere/VideoLingo", "gradio-app/fastrtc"]
+    },
+    {
+      "id": "finetune",
+      "theme": "training",
+      "basis": "pre-training and fine-tuning code or courses",
+      "repos": ["OptimalScale/LMFlow", "mst272/LLM-Dojo", "jingyaogong/minimind", "allenai/OLMo", "alibaba/Pai-Megatron-Patch", "liguodongiot/llm-action", "johnson7788/DPO_TRAIN_AGENT", "bmaltais/kohya_ss"]
+    },
+    {
+      "id": "rl",
+      "theme": "training",
+      "basis": "reinforcement learning for LLMs and agents",
+      "repos": ["verl-project/verl-recipe", "THUDM/slime", "OpenRLHF/OpenRLHF", "OpenPipe/ART", "microsoft/agent-lightning", "Gen-Verse/Open-AgentRL", "Gen-Verse/ReasonFlux"]
+    },
+    {
+      "id": "dataset",
+      "theme": "training",
+      "basis": "builds, labels or lists training data",
+      "repos": ["datajuicer/data-juicer", "argilla-io/distilabel", "refuel-ai/autolabel", "599yongyang/DatasetLoom", "esbatmop/MNBVC", "mlabonne/llm-datasets", "OpenDataArena/OpenDataArena-Tool"]
+    },
+    {
+      "id": "llm-resources",
+      "theme": "training",
+      "basis": "reading lists and courses about large models",
+      "repos": ["AiHubCN/Awesome-Chinese-LLM", "lonePatient/awesome-pretrained-chinese-nlp-models", "BradyFU/Awesome-Multimodal-Large-Language-Models", "pprp/Awesome-LLM-Quantization", "Infrasys-AI/AISystem", "harleyszhang/llm_note"]
+    },
+    {
+      "id": "inference",
+      "theme": "serving",
+      "basis": "model serving and inference acceleration",
+      "repos": ["sgl-project/sglang", "huggingface/text-generation-inference", "LMCache/LMCache", "vllm-project/production-stack", "xorbitsai/inference", "mudler/LocalAI"]
+    },
+    {
+      "id": "evaluation",
+      "theme": "serving",
+      "basis": "model and hardware benchmarks",
+      "repos": ["open-compass/opencompass", "modelscope/evalscope", "EleutherAI/lm-evaluation-harness", "confident-ai/deepeval", "safety-research/bloom", "flagos-ai/FlagPerf"]
+    },
+    {
+      "id": "llmops",
+      "theme": "serving",
+      "basis": "tracing, gateways and experiment tracking",
+      "repos": ["langfuse/langfuse", "latitude-dev/latitude-llm", "mlflow/mlflow", "tensorzero/tensorzero"]
+    },
+    {
+      "id": "prompt",
+      "theme": "serving",
+      "basis": "prompt writing and optimisation",
+      "repos": ["linshenkx/prompt-optimizer", "Eladlev/AutoPrompt", "mshumer/gpt-prompt-engineer", "danielmiessler/Fabric", "stanfordnlp/dspy"]
+    },
+    {
+      "id": "structured-output",
+      "theme": "serving",
+      "basis": "repairs or constrains LLM output formats",
+      "repos": ["mangiucugna/json_repair", "noamgat/lm-format-enforcer"]
+    },
+    {
+      "id": "chat-client",
+      "theme": "chat",
+      "basis": "chat front ends for many models",
+      "repos": ["ChatGPTNextWeb/NextChat", "CherryHQ/cherry-studio", "SillyTavern/SillyTavern"]
+    },
+    {
+      "id": "finance",
+      "theme": "finance",
+      "basis": "trading, quant research and financial analysis",
+      "repos": ["freqtrade/freqtrade", "myhhub/stock", "virattt/ai-hedge-fund", "lc2panda/alphastream", "georgezouq/awesome-ai-in-finance"]
+    },
+    {
+      "id": "admin-template",
+      "theme": "app",
+      "basis": "admin dashboards and full-stack starters",
+      "repos": ["Daymychen/art-design-pro", "mizhexiaoxiao/vue-fastapi-admin", "Richard0403/FluxPanel", "fastapi-practices/fastapi-best-architecture", "fastapi/full-stack-fastapi-template"]
+    },
+    {
+      "id": "data-analytics",
+      "theme": "app",
+      "basis": "BI, text-to-SQL and data pipelines",
+      "repos": ["apache/superset", "dataease/SQLBot", "eosphoros-ai/DB-GPT", "mage-ai/mage-ai"]
+    },
+    {
+      "id": "business",
+      "theme": "app",
+      "basis": "ERP, retail and invoicing",
+      "repos": ["frappe/erpnext", "zhtyyx/ioe", "midday-ai/midday"]
+    },
+    {
+      "id": "self-host",
+      "theme": "self-host",
+      "basis": "server operations and self-hosted home services",
+      "repos": ["OpenListTeam/OpenList", "FrozenGEE/compose", "gsvps/GSNode", "MengMengCode/VoCat", "whyour/qinglong", "labring/sealos", "awesome-selfhosted/awesome-selfhosted"]
+    },
+    {
+      "id": "personal-site",
+      "theme": "self-host",
+      "basis": "bookmarks, link pages and personal sites",
+      "repos": ["karakeep-app/karakeep", "rbetree/menav", "notionnext-org/NotionNext"]
+    }
+  ],
+  "related": [
+    {
+      "a": "musistudio/claude-code-router",
+      "b": "chinrain/Api-Conversion",
+      "why": "both translate between LLM provider APIs"
+    },
+    {
+      "a": "mudler/LocalAI",
+      "b": "Mintplex-Labs/anything-llm",
+      "why": "both run local models through llama.cpp"
+    },
+    {
+      "a": "firecrawl/firecrawl",
+      "b": "docling-project/docling",
+      "why": "both turn documents into Markdown for LLMs"
+    },
+    {
+      "a": "NanmiCoder/MediaCrawler",
+      "b": "microsoft/playwright-python",
+      "why": "the crawler is built on Playwright"
+    },
+    {
+      "a": "white0dew/XiaohongshuSkills",
+      "b": "NanmiCoder/MediaCrawler",
+      "why": "both automate Xiaohongshu"
+    },
+    {
+      "a": "wechat-article/wechat-article-exporter",
+      "b": "zhimaAi/chatwiki",
+      "why": "both serve WeChat official accounts"
+    },
+    {
+      "a": "liyown/ai-trend-publish",
+      "b": "wechat-article/wechat-article-exporter",
+      "why": "both serve WeChat official accounts"
+    },
+    {
+      "a": "HKUDS/RAG-Anything",
+      "b": "opendatalab/MinerU",
+      "why": "RAG-Anything parses documents with MinerU"
+    },
+    {
+      "a": "langflow-ai/openrag",
+      "b": "docling-project/docling",
+      "why": "OpenRAG ingests documents with Docling"
+    },
+    {
+      "a": "langflow-ai/openrag",
+      "b": "langflow-ai/langflow",
+      "why": "OpenRAG is orchestrated by Langflow"
+    },
+    {
+      "a": "THUDM/slime",
+      "b": "sgl-project/sglang",
+      "why": "slime samples rollouts with SGLang"
+    },
+    {
+      "a": "OpenRLHF/OpenRLHF",
+      "b": "mst272/LLM-Dojo",
+      "why": "LLM-Dojo trims down OpenRLHF"
+    },
+    {
+      "a": "mshumer/gpt-prompt-engineer",
+      "b": "Eladlev/AutoPrompt",
+      "why": "both generate and score prompt variants"
+    },
+    {
+      "a": "kasonye/ui-aesthetics-skill",
+      "b": "numman-ali/openskills",
+      "why": "both package agent skills"
+    },
+    {
+      "a": "lewislulu/html-ppt-skill",
+      "b": "zarazhangrui/frontend-slides",
+      "why": "both build HTML slides as an agent skill"
+    },
+    {
+      "a": "HKUDS/CLI-Anything",
+      "b": "jackwener/OpenCLI",
+      "why": "both wrap software as CLIs for agents"
+    },
+    {
+      "a": "traveler-leon/smart-customer-service-system",
+      "b": "emcie-co/parlant",
+      "why": "both build customer-service agents"
+    }
+  ]
+}

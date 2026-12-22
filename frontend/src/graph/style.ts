@@ -1,94 +1,56 @@
 import { CLUSTER_COLORS } from '../../../pipeline/synonyms.ts';
 
-export const COLORS = {
-  NODE_DEFAULT: '#8f8f8f',
-  NODE_HOVER: '#171717',
-  NODE_SELECTED: '#0070f3',
-  NODE_DIM: 'rgba(143, 143, 143, 0.3)',
-  LINK_DEFAULT: 'rgba(115, 115, 115, 0.28)',
-  LINK_ACTIVE: 'rgba(0, 112, 243, 0.6)',
-  LINK_DIM: 'rgba(143, 143, 143, 0.08)',
-  LABEL_BG: 'rgba(255, 255, 255, 0.94)',
-  LABEL_TEXT: '#171717',
-  GHOST_NODE: 'rgba(180, 180, 180, 0.34)',
-  GHOST_LINK: 'rgba(180, 180, 180, 0.05)',
-  TRANSPARENT: 'rgba(0,0,0,0)',
-} as const;
-
 export const CLUSTER_PALETTE = CLUSTER_COLORS;
 
-const LEGACY_PASTELS = [
-  '#FF6B6B', '#4ECDC4', '#45B7D1', '#96CEB4', '#FFEAA7', '#DDA0DD',
-  '#98D8C8', '#F7DC6F', '#BB8FCE', '#85C1E9', '#F8B500', '#00CED1',
-] as const;
+/** Palettes from earlier versions, still present in published `graph.json` files; same order as today's. */
+const LEGACY_PALETTES = [
+  ['#FF6B6B', '#4ECDC4', '#45B7D1', '#96CEB4', '#FFEAA7', '#DDA0DD', '#98D8C8', '#F7DC6F', '#BB8FCE', '#85C1E9', '#F8B500', '#00CED1'],
+  ['#E04F5F', '#0D9488', '#D97706', '#7C3AED', '#16A34A', '#DB2777', '#EA580C', '#0891B2', '#65A30D', '#9333EA', '#CA8A04', '#059669'],
+];
 
 export const upgradeClusterColor = (color: string, index: number): string => {
   if (!color) return CLUSTER_PALETTE[Math.abs(index) % CLUSTER_PALETTE.length];
-  const idx = LEGACY_PASTELS.indexOf(color.toUpperCase() as (typeof LEGACY_PASTELS)[number]);
-  return idx >= 0 ? CLUSTER_PALETTE[idx % CLUSTER_PALETTE.length] : color;
+  for (const palette of LEGACY_PALETTES) {
+    const at = palette.indexOf(color.toUpperCase());
+    if (at >= 0) return CLUSTER_PALETTE[at % CLUSTER_PALETTE.length];
+  }
+  return color;
 };
 
 export interface CanvasTheme {
-  labelBg: string;
-  labelBorder: string;
+  canvas: string;
   labelText: string;
-  clusterPillBg: string;
-  clusterPillBorder: string;
-  clusterPillText: string;
-  hover: string;
+  labelMuted: string;
   selected: string;
-  ring: string;
   ghostNode: string;
   linkDefault: string;
+  linkStrong: string;
   linkActive: string;
   linkDim: string;
-  ghostLink: string;
-  hullRestFillAlpha: number;
-  hullRestStrokeAlpha: number;
-  hullFocusFillAlpha: number;
-  hullFocusStrokeAlpha: number;
 }
 
 const DARK_THEME: CanvasTheme = {
-  labelBg: 'rgba(17, 17, 17, 0.94)',
-  labelBorder: 'rgba(255, 255, 255, 0.16)',
+  canvas: '#0a0a0a',
   labelText: '#ededed',
-  clusterPillBg: 'rgba(17, 17, 17, 0.84)',
-  clusterPillBorder: 'rgba(255, 255, 255, 0.12)',
-  clusterPillText: '#d4d4d4',
-  hover: '#ededed',
+  labelMuted: '#a1a1a1',
   selected: '#47a8ff',
-  ring: 'rgba(255, 255, 255, 0.14)',
-  ghostNode: 'rgba(115, 115, 115, 0.16)',
-  linkDefault: 'rgba(161, 161, 161, 0.24)',
-  linkActive: 'rgba(71, 168, 255, 0.72)',
-  linkDim: 'rgba(161, 161, 161, 0.06)',
-  ghostLink: 'rgba(115, 115, 115, 0.04)',
-  hullRestFillAlpha: 0.075,
-  hullRestStrokeAlpha: 0.24,
-  hullFocusFillAlpha: 0.14,
-  hullFocusStrokeAlpha: 0.45,
+  ghostNode: '#737373',
+  linkDefault: 'rgba(161, 161, 161, 0.3)',
+  linkStrong: 'rgba(161, 161, 161, 0.62)',
+  linkActive: 'rgba(71, 168, 255, 0.8)',
+  linkDim: 'rgba(161, 161, 161, 0.1)',
 };
 
 const LIGHT_THEME: CanvasTheme = {
-  labelBg: COLORS.LABEL_BG,
-  labelBorder: 'rgba(0, 0, 0, 0.1)',
-  labelText: COLORS.LABEL_TEXT,
-  clusterPillBg: 'rgba(255, 255, 255, 0.88)',
-  clusterPillBorder: 'rgba(0, 0, 0, 0.09)',
-  clusterPillText: '#262626',
-  hover: COLORS.NODE_HOVER,
-  selected: COLORS.NODE_SELECTED,
-  ring: 'rgba(0, 0, 0, 0.09)',
-  ghostNode: COLORS.GHOST_NODE,
-  linkDefault: COLORS.LINK_DEFAULT,
-  linkActive: COLORS.LINK_ACTIVE,
-  linkDim: COLORS.LINK_DIM,
-  ghostLink: COLORS.GHOST_LINK,
-  hullRestFillAlpha: 0.048,
-  hullRestStrokeAlpha: 0.18,
-  hullFocusFillAlpha: 0.1,
-  hullFocusStrokeAlpha: 0.38,
+  canvas: '#fafafa',
+  labelText: '#171717',
+  labelMuted: '#4d4d4d',
+  selected: '#0070f3',
+  ghostNode: '#a1a1a1',
+  linkDefault: 'rgba(115, 115, 115, 0.3)',
+  linkStrong: 'rgba(82, 82, 82, 0.55)',
+  linkActive: 'rgba(0, 112, 243, 0.7)',
+  linkDim: 'rgba(115, 115, 115, 0.12)',
 };
 
 export const canvasTheme = (dark: boolean): CanvasTheme => (dark ? DARK_THEME : LIGHT_THEME);
@@ -98,63 +60,46 @@ export const hexAlpha = (color: string, alpha: number): string =>
     ? `${color}${Math.max(0, Math.min(255, Math.round(alpha * 255))).toString(16).padStart(2, '0')}`
     : 'transparent';
 
+const luminance = (rgb: number[]): number =>
+  rgb
+    .map((v) => v / 255)
+    .map((v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4))
+    .reduce((sum, v, i) => sum + v * [0.2126, 0.7152, 0.0722][i], 0);
+
+const inks = new Map<string, string>();
+
+/** A group's hue, moved towards ink until text in it reads at 4.5:1 on the canvas. */
+export const readableInk = (color: string, dark: boolean): string => {
+  const theme = canvasTheme(dark);
+  if (!/^#[0-9a-fA-F]{6}$/.test(color)) return theme.labelText;
+  const key = `${color}${dark}`;
+  const known = inks.get(key);
+  if (known) return known;
+  const parse = (hex: string) => [1, 3, 5].map((i) => Number.parseInt(hex.slice(i, i + 2), 16));
+  const [from, to] = [parse(color), parse(theme.labelText)];
+  const ground = luminance(parse(theme.canvas));
+  let ink = from;
+  for (let t = 0; t <= 1; t += 0.05) {
+    ink = from.map((v, i) => Math.round(v + (to[i] - v) * t));
+    const l = luminance(ink);
+    if ((Math.max(l, ground) + 0.05) / (Math.min(l, ground) + 0.05) >= 4.6) break;
+  }
+  const out = `rgb(${ink.join(', ')})`;
+  inks.set(key, out);
+  return out;
+};
+
 import { nodeRadius } from '../../../shared/graph-contract';
 export { nodeRadius };
 
-export const UNFOCUSED_NODE_ALPHA = 0.18;
-
-export interface StyleNode {
-  id: number;
-  cluster_id: number | null;
-  color: string;
-}
-
-export interface StyleLink {
+interface WeightedLink {
   sourceId: number;
   targetId: number;
   weight: number;
 }
 
-export interface FocusContext {
-  selectedId: number | undefined;
-  hover: Pick<StyleNode, 'id' | 'cluster_id'> | null;
-  neighbors: ReadonlySet<number>;
-  visible: ReadonlySet<number>;
-}
-
-export const focusClusterId = (ctx: FocusContext): number | null =>
-  ctx.selectedId === undefined ? (ctx.hover?.cluster_id ?? null) : null;
-
-const inFocusCluster = (clusterId: number | null | undefined, ctx: FocusContext): boolean =>
-  clusterId != null && clusterId === focusClusterId(ctx);
-
-const focusActive = (ctx: FocusContext): boolean => ctx.selectedId !== undefined || ctx.hover != null;
-
-export const nodeColor = (node: StyleNode, ctx: FocusContext): string => {
-  const selected = ctx.selectedId === node.id;
-  const hovered = ctx.hover?.id === node.id;
-  if (!ctx.visible.has(node.id) && !selected && !hovered) return COLORS.GHOST_NODE;
-  if (selected) return node.cluster_id != null && node.color ? node.color : COLORS.NODE_SELECTED;
-  if (hovered) return node.cluster_id != null && node.color ? node.color : COLORS.NODE_HOVER;
-  if (!focusActive(ctx)) return COLORS.NODE_DEFAULT;
-  return inFocusCluster(node.cluster_id, ctx) || ctx.neighbors.has(node.id) ? node.color || COLORS.NODE_DEFAULT : COLORS.NODE_DIM;
-};
-
-export const nodeDimmed = (node: StyleNode, ctx: FocusContext): boolean =>
-  ctx.visible.has(node.id) &&
-  focusActive(ctx) &&
-  ctx.selectedId !== node.id &&
-  ctx.hover?.id !== node.id &&
-  !ctx.neighbors.has(node.id) &&
-  !inFocusCluster(node.cluster_id, ctx);
-
-export const showClusterHue = (node: StyleNode, ctx: FocusContext): boolean =>
-  ctx.visible.has(node.id) && (inFocusCluster(node.cluster_id, ctx) || ctx.neighbors.has(node.id));
-
-export const showLabel = (id: number, ctx: FocusContext): boolean =>
-  id === ctx.selectedId || id === ctx.hover?.id || (ctx.visible.has(id) && ctx.neighbors.has(id));
-
-export const buildOverviewLinks = <L extends StyleLink>(links: L[]): Set<L> => {
+/** The strongest link of every repository: enough to show structure at rest without a hairball. */
+export const buildOverviewLinks = <L extends WeightedLink>(links: L[]): Set<L> => {
   const covered = new Set<number>();
   const overview = new Set<L>();
   for (const link of [...links].sort((a, b) => b.weight - a.weight)) {
@@ -164,42 +109,4 @@ export const buildOverviewLinks = <L extends StyleLink>(links: L[]): Set<L> => {
     covered.add(link.targetId);
   }
   return overview;
-};
-
-export interface LinkContext extends FocusContext {
-  showTrajectories: boolean;
-  clusterOf: ReadonlyMap<number, number | null>;
-}
-
-type LinkClass = 'hidden' | 'ghost' | 'active' | 'default' | 'dim';
-
-export const classifyLink = (link: StyleLink, ctx: LinkContext, inOverview: boolean): LinkClass => {
-  if (!ctx.showTrajectories) return 'hidden';
-  const { sourceId: s, targetId: t } = link;
-  if ((!ctx.visible.has(s) && ctx.selectedId !== s) || (!ctx.visible.has(t) && ctx.selectedId !== t)) return 'ghost';
-  const focus = focusActive(ctx);
-  if (!focus && !inOverview) return 'hidden';
-  const h = ctx.hover?.id;
-  if (h !== undefined && (s === h || t === h)) return 'active';
-  if (ctx.selectedId !== undefined && (s === ctx.selectedId || t === ctx.selectedId) && (ctx.neighbors.has(s) || ctx.neighbors.has(t))) return 'active';
-  const em = (id: number) => !focus || id === ctx.selectedId || id === h || ctx.neighbors.has(id) || inFocusCluster(ctx.clusterOf.get(id), ctx);
-  return em(s) && em(t) ? 'default' : 'dim';
-};
-
-export const LINK_WIDTH: Record<LinkClass, number> = { hidden: 0, ghost: 0.2, active: 2, default: 1, dim: 0.5 };
-
-export const convexHull = (input: { x: number; y: number }[]): { x: number; y: number }[] => {
-  if (input.length < 3) return input;
-  const pts = [...input].sort((a, b) => a.x - b.x || a.y - b.y);
-  const cross = (o: { x: number; y: number }, a: { x: number; y: number }, b: { x: number; y: number }) =>
-    (a.x - o.x) * (b.y - o.y) - (a.y - o.y) * (b.x - o.x);
-  const half = (seq: typeof pts) => {
-    const out: typeof pts = [];
-    for (const p of seq) {
-      while (out.length >= 2 && cross(out[out.length - 2], out[out.length - 1], p) <= 0) out.pop();
-      out.push(p);
-    }
-    return out;
-  };
-  return [...half(pts).slice(0, -1), ...half([...pts].reverse()).slice(0, -1)];
 };

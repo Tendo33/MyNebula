@@ -1,22 +1,20 @@
-import { avatarUrl, html, onAction, type Raw } from './html';
+import { avatarUrl, html, onAction, qs, type Raw } from './html';
 import { getLang, setLang, t } from './i18n';
 import { icon } from './icons';
-import { avatarMarkup, downloadFile, highlightMatch, reducedMotion, repoNameMarkup, reposToCsv, reposToMarkdown, reposToObsidianCanvas } from './pages/common';
+import { avatarMarkup, exportRepos, highlightMatch, reducedMotion, repoNameMarkup, searchReasons, type ExportFormat } from './pages/common';
+import { sortRepos } from './pages/dataQuery';
 import { currentRoute, navigate } from './router';
 import {
   buildLanguageFacets,
   buildTagFacets,
-  createRepoRanker,
   isOperatorOnlyQuery,
-  matchesClusterSearch,
   matchesFacetSearch,
   normalizeSearchQuery,
   paletteTarget,
   parseStarsThreshold,
-  repoSearchMatcher,
 } from './search';
+import { createRepoSearch, textCoverage, type SearchHit, type SearchHits } from './searchIndex';
 import { hasActiveFilters, recentTimelineRange } from './filters';
-import { site } from './site';
 import { store } from './store';
 import { getTheme, setTheme } from './theme';
 import type { ClusterInfo, GraphNode } from './types';
@@ -32,7 +30,7 @@ interface ActionDef {
   run: () => void;
 }
 type Result =
-  | { type: 'repo'; id: number; title: string; subtitle?: string | null; meta: string; data: GraphNode }
+  | { type: 'repo'; id: number; title: string; subtitle?: string | null; meta: string; data: GraphNode; hit: SearchHit }
   | { type: 'cluster'; id: number; title: string; subtitle?: string | null; meta: string; data: ClusterInfo }
   | { type: 'language' | 'tag'; id: string; title: string; subtitle: string; meta: string }
   | { type: 'action'; id: string; title: string; subtitle?: string; meta: string; iconName: string; run: () => void };
@@ -65,7 +63,7 @@ const saveRecent = (items: string[]) => {
 const buildActions = (): ActionDef[] => {
   const nextTheme = document.documentElement.classList.contains('dark') ? 'light' : 'dark';
   const nextLang = getLang() === 'zh' ? 'en' : 'zh';
-  const dateTag = new Date().toISOString().slice(0, 10);
+  const exportVisible = (format: ExportFormat) => () => exportRepos(format, store.visibleNodes.length ? store.visibleNodes : store.nodes);
   const defs: [string, string, string, string, () => void][] = [
     ['go-graph', 'search.action_graph', 'graph map home nebula 图谱 首页 星云', 'network', () => navigate('/')],
     ['go-data', 'search.action_data', 'data table list csv 数据 表格 列表', 'table', () => navigate('/data')],
@@ -104,9 +102,9 @@ const buildActions = (): ActionDef[] => {
                 ] as [string, string, string, string, () => void],
               ]
             : []),
-          ['export-md', 'search.action_export_md', 'export markdown awesome readme list 导出 文档 列表', 'fileText', () => store.data && downloadFile(`mynebula-stars-${dateTag}.md`, reposToMarkdown(store.visibleNodes.length ? store.visibleNodes : store.data.nodes, store.data.clusters, site.name), 'text/markdown;charset=utf-8')] as [string, string, string, string, () => void],
-          ['export-csv', 'search.action_export_csv', 'export csv excel table 导出 表格', 'download', () => store.data && downloadFile(`mynebula-stars-${dateTag}.csv`, reposToCsv(store.visibleNodes.length ? store.visibleNodes : store.data.nodes, store.data.clusters), 'text/csv;charset=utf-8')] as [string, string, string, string, () => void],
-          ['export-canvas', 'search.action_export_canvas', 'export obsidian canvas json graph map 导出 画布', 'network', () => store.data && downloadFile(`mynebula-stars-${dateTag}.canvas`, reposToObsidianCanvas(store.visibleNodes.length ? store.visibleNodes : store.data.nodes, store.data.edges, store.data.clusters), 'application/json;charset=utf-8')] as [string, string, string, string, () => void],
+          ['export-md', 'search.action_export_md', 'export markdown awesome readme list 导出 文档 列表', 'fileText', exportVisible('md')] as [string, string, string, string, () => void],
+          ['export-csv', 'search.action_export_csv', 'export csv excel table 导出 表格', 'download', exportVisible('csv')] as [string, string, string, string, () => void],
+          ['export-canvas', 'search.action_export_canvas', 'export obsidian canvas json graph map 导出 画布', 'network', exportVisible('canvas')] as [string, string, string, string, () => void],
         ]
       : []),
     ['copy-link', 'search.action_copy_link', 'copy share link url 复制 分享 链接', 'link', () => void navigator.clipboard?.writeText(location.href).catch(() => {})],
@@ -139,7 +137,7 @@ export const buildResults = (
   clusters: ClusterInfo[],
   query: string,
   filter: FilterType,
-  searchText?: ReadonlyMap<number, string>,
+  search: (query: string) => SearchHits = createRepoSearch(nodes),
 ): Result[] => {
   const raw = normalizeSearchQuery(query);
   if (!raw) return [];
@@ -154,20 +152,17 @@ export const buildResults = (
   }
   const facetsOff = parseStarsThreshold(norm) !== null || isOperatorOnlyQuery(norm);
   if (filter === 'all' || filter === 'repos') {
-    const match = repoSearchMatcher(norm);
-    const rank = createRepoRanker(norm);
-    nodes
-      .filter((n) => match(n, searchText?.get(n.id)))
-      .map((n) => ({ n, s: rank(n) }))
-      .sort((a, b) => b.s - a.s || b.n.stargazers_count - a.n.stargazers_count)
+    const hits = search(norm);
+    const rows = nodes.filter((n) => hits.has(n.id));
+    sortRepos(rows, { field: isOperatorOnlyQuery(norm) ? 'stargazers_count' : 'relevance', direction: 'desc' }, hits)
       .slice(0, 20)
-      .forEach(({ n }) =>
-        results.push({ type: 'repo', id: n.id, title: n.full_name, subtitle: n.ai_summary || n.description, meta: `${n.stargazers_count.toLocaleString()}${n.language ? ` · ${n.language}` : ''}`, data: n }),
+      .forEach((n) =>
+        results.push({ type: 'repo', id: n.id, title: n.full_name, subtitle: n.ai_summary || n.description, meta: n.stargazers_count.toLocaleString(), data: n, hit: hits.get(n.id)! }),
       );
   }
   if (facetsOff) return results;
   if (filter === 'all' || filter === 'clusters') {
-    clusters.filter((c) => matchesClusterSearch(c, norm)).slice(0, 5).forEach((c) =>
+    clusters.filter((c) => c.name.toLowerCase().includes(norm) || textCoverage(norm, [c.name, c.description, ...(c.keywords ?? [])]) > 0.5).slice(0, 5).forEach((c) =>
       results.push({ type: 'cluster', id: c.id, title: c.name || t('search.cluster_fallback_name', { id: c.id }), subtitle: c.description, meta: t('search.repo_count', { count: c.repo_count }), data: c }),
     );
   }
@@ -191,8 +186,9 @@ const resultIcon = (r: Result): Raw => {
   return html`<span class="accent">${icon(r.type === 'action' ? r.iconName : r.type === 'language' ? 'code' : 'tag')}</span>`;
 };
 
-let open: (() => void) | null = null;
-export const openPalette = (): void => open?.();
+let open: ((query?: string) => void) | null = null;
+/** Open the search dialog, optionally with a query already in it. */
+export const openPalette = (query?: string): void => open?.(query);
 
 export const initPalette = (): void => {
   const host = document.createElement('div');
@@ -239,6 +235,20 @@ export const initPalette = (): void => {
     go(facet === 'language' ? { language: v } : { q: v });
   };
 
+  const onDataPage = () => paletteTarget(currentRoute().path) === '/data';
+
+  /** Show every match in place. On the graph the query joins the filters already set. */
+  const showAll = () => {
+    const v = query.trim();
+    if (!v) return;
+    if (['/', '/graph'].includes(currentRoute().path)) {
+      addRecent(v);
+      close();
+      store.select(null);
+      store.setFilters({ query: v });
+    } else goSearch(v);
+  };
+
   const choose = (r: Result) => {
     if (r.type === 'action') {
       close();
@@ -270,12 +280,17 @@ export const initPalette = (): void => {
     const body = host.querySelector<HTMLElement>('[data-region="body"]');
     const footer = host.querySelector<HTMLElement>('[data-region="count"]');
     if (!body || !footer) return;
-    results = buildResults(store.nodes, store.data?.clusters ?? [], query, filter, store.repoSearchText);
+    results = buildResults(store.nodes, store.data?.clusters ?? [], query, filter, store.search);
     selected = Math.min(selected, Math.max(results.length - 1, 0));
-    footer.textContent = results.length ? t('search.results_count', { count: results.length }) : '';
     body.setAttribute('role', results.length ? 'listbox' : 'presentation');
     const clearBtn = host.querySelector<HTMLElement>('[data-act="clear-query"]');
     if (clearBtn) clearBtn.hidden = !query;
+    const matches = query.trim() && !query.trim().startsWith('>') ? store.search(normalizeSearchQuery(query)).size : 0;
+    // With repositories matched, the row above the list already gives the full count.
+    footer.textContent = results.length && !matches ? t('search.results_count', { count: results.length }) : '';
+    qs(host, '[data-region="all"]').innerHTML = matches
+      ? html`<button type="button" class="palette-all-btn" data-act="show-all">${icon(onDataPage() ? 'table' : 'network')}<span>${t(onDataPage() ? 'search.show_all_data' : 'search.show_all_graph', { count: matches })}</span><kbd class="hide-sm">⇧↵</kbd></button>`.value
+      : '';
 
     if (!query.trim()) {
       const topLangs = buildLanguageFacets(store.nodes, 5);
@@ -296,10 +311,11 @@ export const initPalette = (): void => {
           (r, i) => html`<button class="palette-item" role="option" id="palette-option-${i}" data-act="choose" data-index="${i}" aria-selected="${i === selected}">
             ${resultIcon(r)}
             <span class="palette-item-body">
-              <span class="palette-item-title">${r.type === 'repo' ? html`<span class="truncate strong">${repoNameMarkup(r.data.owner, r.data.name, clean)}</span>` : html`<span class="truncate strong">${highlightMatch(r.title, clean)}</span>`}<span class="type-tag">${t(TYPE_LABELS[r.type])}</span></span>
-              ${r.subtitle ? html`<span class="muted small truncate">${highlightMatch(r.subtitle, clean)}</span>` : ''}
+              <span class="palette-item-title">${r.type === 'repo' ? html`<span class="truncate strong">${repoNameMarkup(r.data.owner, r.data.name, r.hit.marks)}</span>` : html`<span class="truncate strong">${highlightMatch(r.title, clean)}</span>`}${r.type === 'repo' ? '' : html`<span class="type-tag">${t(TYPE_LABELS[r.type])}</span>`}</span>
+              ${r.subtitle ? html`<span class="muted small truncate">${highlightMatch(r.subtitle, r.type === 'repo' ? r.hit.marks : clean)}</span>` : ''}
+              ${r.type === 'repo' ? searchReasons(r.hit) : ''}
             </span>
-            <span class="stars palette-meta muted small nowrap tabular">${r.type === 'repo' ? icon('star') : ''}${r.meta}</span>
+            <span class="stars palette-meta muted small nowrap tabular">${r.type === 'repo' ? icon('star') : ''}${r.meta}${r.type === 'repo' && r.data.language ? html`<span class="hide-sm"> · ${r.data.language}</span>` : ''}</span>
             <span class="palette-arrow">${icon('arrowRight')}</span>
           </button>`,
         )}`.value
@@ -307,12 +323,12 @@ export const initPalette = (): void => {
     syncSelection();
   };
 
-  open = () => {
+  open = (initial = '') => {
     if (isOpen) return;
     window.clearTimeout(closeTimer);
     isOpen = true;
     previousFocus = document.activeElement as HTMLElement | null;
-    query = '';
+    query = initial;
     filter = 'all';
     selected = 0;
     const filters: [FilterType, string][] = [
@@ -334,6 +350,7 @@ export const initPalette = (): void => {
         <div class="palette-filters toggle-group">${filters.map(
           ([k, label]) => html`<button class="toggle-item" data-act="filter" data-value="${k}" aria-pressed="${filter === k}">${label}</button>`,
         )}</div>
+        <div class="palette-all" data-region="all"></div>
         <div class="palette-body" id="palette-listbox" data-region="body"></div>
         <div class="palette-footer small muted">
           <span><kbd>↑↓</kbd>${t('search.navigate')}</span>
@@ -343,8 +360,10 @@ export const initPalette = (): void => {
         </div>
       </div>`.value;
     const input = host.querySelector<HTMLInputElement>('[data-input]')!;
+    input.value = initial;
     renderBody();
     input.focus();
+    input.select();
   };
 
   const setQuery = (next: string) => {
@@ -365,6 +384,7 @@ export const initPalette = (): void => {
       host.querySelectorAll('[data-act="filter"]').forEach((el) => el.setAttribute('aria-pressed', String(el === btn)));
       renderBody();
     },
+    'show-all': showAll,
     fill: (btn) => setQuery(btn.dataset.value!),
     'clear-query': () => setQuery(''),
     stars: (btn) => goSearch(`stars:>${btn.dataset.value}`),
@@ -403,7 +423,8 @@ export const initPalette = (): void => {
       syncSelection();
     } else if (e.key === 'Enter' && inInput) {
       e.preventDefault();
-      if (results[selected]) choose(results[selected]);
+      if (e.shiftKey) showAll();
+      else if (results[selected]) choose(results[selected]);
       else if (query.trim()) goSearch(query.trim());
     } else if (e.key === 'Escape') {
       e.preventDefault();

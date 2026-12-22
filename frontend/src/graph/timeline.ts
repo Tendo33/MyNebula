@@ -1,5 +1,6 @@
 import { html, type Raw } from '../html';
 import { getLang, t } from '../i18n';
+import { icon } from '../icons';
 import type { TimelinePoint } from '../types';
 
 const BAR_MIN = 4;
@@ -9,6 +10,12 @@ const monthLabel = (date: string): string =>
   new Intl.DateTimeFormat(getLang(), { month: 'short', year: 'numeric', timeZone: 'UTC' }).format(
     new Date(`${date}-01T00:00:00Z`),
   );
+
+/** A month is a few pixels wide, so a range can also be moved one month at a time. */
+const step = (by: -1 | 1, disabled: boolean): Raw => {
+  const label = t(by < 0 ? 'graph.earlier_month' : 'graph.later_month');
+  return html`<button type="button" class="btn btn-ghost btn-icon btn-sm" data-act="timeline-step" data-id="${by}" aria-label="${label}" title="${label}" ${disabled ? html`disabled` : ''}>${icon(by < 0 ? 'chevronLeft' : 'chevronRight')}</button>`;
+};
 
 export const renderTimeline = (points: TimelinePoint[], range: [number, number] | null): Raw => {
   if (!points.length) return html``;
@@ -34,13 +41,17 @@ export const renderTimeline = (points: TimelinePoint[], range: [number, number] 
         </button>`,
       )}
     </div>
-    <div class="timeline-axis mono"><span>${monthLabel(points[0].date)}</span><span>${monthLabel(points[points.length - 1].date)}</span></div>
+    <div class="timeline-axis tabular"><span>${monthLabel(points[0].date)}</span><span>${monthLabel(points[points.length - 1].date)}</span></div>
     ${range
       ? html`<div class="timeline-summary small">
-          <span class="muted">${range[0] === range[1] ? monthLabel(points[range[0]].date) : `${monthLabel(points[range[0]].date)} — ${monthLabel(points[range[1]].date)}`}</span>
-          <strong>${t('search.repo_count', {
-            count: points.slice(range[0], range[1] + 1).reduce((sum, p) => sum + p.count, 0),
-          })}</strong>
+          ${step(-1, range[0] === 0)}
+          <span class="timeline-range">
+            <span class="muted">${range[0] === range[1] ? monthLabel(points[range[0]].date) : `${monthLabel(points[range[0]].date)} — ${monthLabel(points[range[1]].date)}`}</span>
+            <strong>${t('search.repo_count', {
+              count: points.slice(range[0], range[1] + 1).reduce((sum, p) => sum + p.count, 0),
+            })}</strong>
+          </span>
+          ${step(1, range[1] === points.length - 1)}
         </div>`
       : ''}
   </section>`;

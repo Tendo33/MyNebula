@@ -53,8 +53,8 @@ export const TAG_SYNONYMS: Record<string, string> = {
 };
 
 export const CLUSTER_COLORS = [
-  '#E04F5F', '#0D9488', '#D97706', '#7C3AED', '#16A34A', '#DB2777',
-  '#EA580C', '#0891B2', '#65A30D', '#9333EA', '#CA8A04', '#059669',
+  '#E5484D', '#0E9F8E', '#D98200', '#7C4DDB', '#3A9A45', '#D6409F',
+  '#F0651A', '#0A93BD', '#7A9A1E', '#A04FC0', '#4F6FD0', '#94704A',
 ] as const;
 
 export const normalizeTag = (token: string): string => {

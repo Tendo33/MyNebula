@@ -43,27 +43,6 @@ const tabHref = (pagePath: string, route: Route): string => {
   return href(pagePath, pageFor(route.path)?.paths[0] === pagePath ? route.params : sharedViewParams(route.params));
 };
 
-const positionIndicator = (instant = false) => {
-  const nav = app.querySelector<HTMLElement>('.tabs-nav');
-  const indicator = nav?.querySelector<HTMLElement>('.tab-indicator');
-  const active = nav?.querySelector<HTMLElement>('a[aria-current="page"]');
-  if (!nav || !indicator) return;
-  if (!active) {
-    indicator.style.opacity = '0';
-    return;
-  }
-  const navRect = nav.getBoundingClientRect();
-  const tabRect = active.getBoundingClientRect();
-  const left = tabRect.left - navRect.left;
-  if (instant) indicator.classList.add('no-motion');
-  indicator.style.opacity = '1';
-  indicator.style.transform = `translate3d(${left}px, 0, 0) scaleX(${tabRect.width})`;
-  if (instant) {
-    void indicator.offsetWidth;
-    indicator.classList.remove('no-motion');
-  }
-};
-
 const syncTabs = (route: Route) => {
   const activeKey = pageFor(route.path)?.key;
   for (const anchor of app.querySelectorAll<HTMLAnchorElement>('.tabs-nav a[data-path]')) {
@@ -72,7 +51,6 @@ const syncTabs = (route: Route) => {
     if (anchor.dataset.key === activeKey) anchor.setAttribute('aria-current', 'page');
     else anchor.removeAttribute('aria-current');
   }
-  positionIndicator(false);
 };
 
 const renderShell = (active: string | undefined) => {
@@ -88,7 +66,6 @@ const renderShell = (active: string | undefined) => {
         ${PAGES.map(
           (p) => html`<a href="${tabHref(p.paths[0], route)}" data-path="${p.paths[0]}" data-key="${p.key}" ${p.key === active ? html`aria-current="page"` : ''}>${t(p.label)}</a>`,
         )}
-        <span class="tab-indicator" aria-hidden="true"></span>
       </nav>
       <button class="search-hint" data-act="palette" aria-label="${t('common.command_palette')}">
         ${icon('search')}<span class="hide-sm">${t('common.search_command')}</span>
@@ -97,7 +74,6 @@ const renderShell = (active: string | undefined) => {
     </header>
     <main id="main-content" class="page" tabindex="-1"></main>`.value;
   shellMounted = true;
-  positionIndicator(true);
 };
 
 const mountPage = (route: Route, force = false) => {
@@ -109,9 +85,6 @@ const mountPage = (route: Route, force = false) => {
   else syncTabs(route);
   const main = qs(app, '#main-content');
   main.innerHTML = '';
-  main.classList.remove('page-enter');
-  void main.offsetWidth;
-  if (mountedKey !== null && !force) main.classList.add('page-enter');
   document.title = !page || page.key === 'graph' ? site.name : `${t(page.label)} · ${site.name}`;
   mountedKey = key;
   unmountPage = (page?.mount ?? mountNotFound)(main, route);
@@ -130,7 +103,6 @@ onAction(app, 'click', {
     qs(app, '#main-content').focus();
   },
 });
-window.addEventListener('resize', () => positionIndicator(true), { passive: true });
 mountPage(currentRoute());
 onRoute((route) => mountPage(route));
 onLocation((route) => {

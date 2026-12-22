@@ -5,7 +5,7 @@ import { annotateEdgeSignals, ensureLayout, type Edge } from './graph.ts';
 import { computeLayout } from './layout.ts';
 import { buildWeightedAdjacency, computeBridgeRepos, discoverSemanticNeighborhood, findStrongestPath } from '../frontend/src/graph/path.ts';
 import { readGraphLink, writeGraphLink } from '../frontend/src/graph/route.ts';
-import { buildTagFacets, createRepoRanker } from '../frontend/src/search.ts';
+import { buildTagFacets } from '../frontend/src/search.ts';
 import { emptyFilters, facetNodes } from '../frontend/src/filters.ts';
 import type { GraphNode } from '../frontend/src/types.ts';
 import type { Repo, State } from './sync.ts';
@@ -58,6 +58,21 @@ describe('computeLayout', () => {
     // New node should settle much closer to cluster 0 (node 1) than cluster 1 (node 6)
     const dist = (a: [number, number], b: [number, number]) => Math.hypot(a[0] - b[0], a[1] - b[1]);
     expect(dist(warm['7'], warm['1'])).toBeLessThan(dist(warm['7'], warm['6']));
+  });
+
+  it('settles every group into its own island, even when groups are linked', () => {
+    const nodes = Array.from({ length: 60 }, (_, i) => ({ id: i + 1, cluster_id: i % 4, stargazers_count: 10 ** (i % 5) }));
+    const edges: Edge[] = nodes.flatMap((n, i): Edge[] => (i + 4 < 60 ? [[n.id, n.id + 4, 0.7], [n.id, n.id + 1, 0.5]] : []));
+    const at = computeLayout(nodes, edges, [0, 1, 2, 3]);
+    const centre = [0, 1, 2, 3].map((c) => {
+      const own = nodes.filter((n) => n.cluster_id === c).map((n) => at[String(n.id)]);
+      return [own.reduce((s, p) => s + p[0], 0) / own.length, own.reduce((s, p) => s + p[1], 0) / own.length];
+    });
+    const nearest = nodes.filter((n) => {
+      const d = centre.map(([x, y]) => Math.hypot(at[String(n.id)][0] - x, at[String(n.id)][1] - y));
+      return d.indexOf(Math.min(...d)) === n.cluster_id;
+    });
+    expect(nearest.length).toBe(nodes.length);
   });
 });
 
@@ -165,12 +180,9 @@ describe('computeBridgeRepos and findStrongestPath', () => {
     const agentEntry = facets.find(([k]) => k.toLowerCase() === 'agent');
     expect(agentEntry?.[1]).toBe(1);
 
-    const rank = createRepoRanker('one');
-    expect(rank(nodes[0])).toBeGreaterThan(rank(nodes[1]));
-
     const bridgeIds = new Set([1, 2]);
     const filters = { ...emptyFilters(), languages: new Set(['Python']), bridgesOnly: true };
-    const ctxBridges = facetNodes(nodes, [], filters, 'bridges', bridgeIds).filter((n) => bridgeIds.has(n.id));
+    const ctxBridges = facetNodes(nodes, [], filters, 'bridges', new Map(), bridgeIds).filter((n) => bridgeIds.has(n.id));
     expect(ctxBridges.map((n) => n.id)).toEqual([1]);
   });
 });

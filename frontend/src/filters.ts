@@ -1,5 +1,4 @@
 import type { ClusterInfo, GraphEdge, GraphNode, TimelinePoint } from './types';
-import { repoSearchMatcher } from './search';
 
 export interface Filters {
   clusters: Set<number>;
@@ -35,10 +34,11 @@ export const filterNodes = (
   nodes: GraphNode[],
   timeline: TimelinePoint[],
   filters: Filters,
-  searchText: Map<number, string>,
+  /** Search results for `filters.query`; ignored while the query is empty. */
+  hits: ReadonlyMap<number, unknown>,
   bridgeIds?: ReadonlySet<number>,
 ): GraphNode[] => {
-  const matchesSearch = repoSearchMatcher(filters.query);
+  const searching = filters.query.trim() !== '';
   const start = filters.timeRange ? timeline[filters.timeRange[0]]?.date : undefined;
   const end = filters.timeRange ? timeline[filters.timeRange[1]]?.date : undefined;
 
@@ -55,7 +55,7 @@ export const filterNodes = (
     if (filters.lists.size && !node.star_list_ids.some((id) => filters.lists.has(id))) {
       return false;
     }
-    if (!matchesSearch(node, searchText.get(node.id))) return false;
+    if (searching && !hits.has(node.id)) return false;
     if (filters.languages.size && (!node.language || !filters.languages.has(node.language))) {
       return false;
     }
@@ -67,32 +67,30 @@ export const filterNodes = (
   });
 };
 
-/**
- * Nodes for one rail's counts. That rail's own selection is ignored, and so is
- * the search box: the rail is not rebuilt while the query changes.
- */
+/** Nodes for one rail's counts: every filter and the search apply, except that rail's own selection. */
 export const facetNodes = (
   nodes: GraphNode[],
   timeline: TimelinePoint[],
   filters: Filters,
   except: 'clusters' | 'lists' | 'languages' | 'bridges',
+  hits: ReadonlyMap<number, unknown>,
   bridgeIds?: ReadonlySet<number>,
 ): GraphNode[] => {
-  const base = { ...filters, query: '' };
-  if (except === 'clusters') return filterNodes(nodes, timeline, { ...base, clusters: new Set(), subcluster: null }, new Map(), bridgeIds);
-  if (except === 'lists') return filterNodes(nodes, timeline, { ...base, lists: new Set() }, new Map(), bridgeIds);
-  if (except === 'bridges') return filterNodes(nodes, timeline, { ...base, bridgesOnly: false }, new Map(), bridgeIds);
-  return filterNodes(nodes, timeline, { ...base, languages: new Set() }, new Map(), bridgeIds);
+  if (except === 'clusters') return filterNodes(nodes, timeline, { ...filters, clusters: new Set(), subcluster: null }, hits, bridgeIds);
+  if (except === 'lists') return filterNodes(nodes, timeline, { ...filters, lists: new Set() }, hits, bridgeIds);
+  if (except === 'bridges') return filterNodes(nodes, timeline, { ...filters, bridgesOnly: false }, hits, bridgeIds);
+  return filterNodes(nodes, timeline, { ...filters, languages: new Set() }, hits, bridgeIds);
 };
 
-/** Per-month counts for the timeline. The selected window and the search box are ignored. */
+/** Per-month counts for the timeline. The selected window is ignored. */
 export const timelineFacets = (
   nodes: GraphNode[],
   timeline: TimelinePoint[],
   filters: Filters,
+  hits: ReadonlyMap<number, unknown>,
   bridgeIds?: ReadonlySet<number>,
 ): { count: number; topLanguages: string[] }[] => {
-  const scoped = filterNodes(nodes, timeline, { ...filters, query: '', timeRange: null }, new Map(), bridgeIds);
+  const scoped = filterNodes(nodes, timeline, { ...filters, timeRange: null }, hits, bridgeIds);
   const counts = timeline.map(() => 0);
   const languages = timeline.map(() => new Map<string, number>());
   const index = new Map(timeline.map((point, i) => [point.date, i]));

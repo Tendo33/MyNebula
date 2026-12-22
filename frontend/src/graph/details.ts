@@ -229,7 +229,7 @@ const relatedItem = ({ repo, reason, traceable }: RelatedEntry, allowTrace: bool
   const btn = html`<button type="button" class="related-item" data-act="select" data-id="${repo.id}">
     ${repoAvatar(repo, 'sm')}
     <span class="related-body">
-      <span class="related-title"><span class="truncate strong">${repo.name}</span>${repo.language ? html`<span class="dim small">${repo.language}</span>` : ''}</span>
+      <span class="related-title"><span class="truncate strong">${repo.name}</span><span class="dim small nowrap">${[repo.language, formatRelativeAge(repo.last_commit_time)].filter(Boolean).join(' · ')}</span></span>
       <span class="muted small clamp-1">${stripInlineCode(repo.description || repo.ai_summary || t('common.no_description'))}</span>
       ${reason ? html`<span class="dim small truncate">${reason}</span>` : ''}
     </span>
@@ -242,13 +242,26 @@ const relatedItem = ({ repo, reason, traceable }: RelatedEntry, allowTrace: bool
   </div>`;
 };
 
+const OPEN_IN = [
+  { key: 'g', label: 'GitHub', url: (n: GraphNode) => n.html_url },
+  { key: 'd', label: 'DeepWiki', url: (n: GraphNode) => `https://deepwiki.com/${n.full_name}` },
+  { key: 'z', label: 'zRead', url: (n: GraphNode) => `https://zread.ai/${n.full_name}` },
+];
+
+/** G, D and Z open the repository in the details panel on GitHub, DeepWiki and zRead. */
+export const openFromKey = (event: KeyboardEvent, root: ParentNode): boolean => {
+  const link = [...root.querySelectorAll<HTMLElement>('.details [data-open-key]')].find((a) => a.dataset.openKey === event.key.toLowerCase());
+  if (!link || event.repeat) return false;
+  event.preventDefault();
+  link.click();
+  return true;
+};
+
 export interface DetailsState {
   relatedTab: RelatedTab;
-  summaryExpanded?: boolean;
   graphLink?: boolean;
   pathAction?: boolean;
   pathActive?: boolean;
-  skipSwapAnim?: boolean;
   clusters?: ReadonlySet<number>;
   languages?: ReadonlySet<string>;
   lists?: ReadonlySet<string>;
@@ -294,31 +307,54 @@ export const renderDetails = (node: GraphNode, state: DetailsState): Raw => {
   const starredMonth = node.starred_at?.slice(0, 7);
   const updatedAge = formatRelativeAge(node.last_commit_time);
   const homepage = safeHomepage(node.homepage);
+  // The author's own line, next to the generated summary.
+  const original = node.ai_summary?.trim() && node.description?.trim() !== summary ? (node.description ?? '').trim() : '';
+  const sameLanguage = node.language ? (store.nodesByLanguage.get(node.language)?.length ?? 0) : 0;
 
   return html`<div class="details" data-repo-id="${node.id}">
     <div class="details-header">
-      ${repoAvatar(node, 'md')}
-      <div class="details-heading">
-        <a href="${node.html_url}" target="_blank" rel="noopener noreferrer" class="details-name" title="${node.full_name}">${node.name}</a>
+      <div class="details-topline">
         <span class="details-owner-row">
-          <span class="muted small truncate">${node.owner}</span>
-          ${node.archived ? html`<span class="badge badge-archived" title="${t('repoDetails.archived_hint')}">${t('repoDetails.archived')}</span>` : ''}
-          <button type="button" class="details-copy-repo" data-act="copy-repo" data-value="${node.full_name}" title="${t('common.copy_repo')}" aria-label="${t('common.copy_repo')}">${icon('copy')}</button>
+          ${repoAvatar(node, 'sm')}
+          <span class="muted truncate">${node.owner}</span>
+          ${node.archived ? html`<span class="badge" title="${t('repoDetails.archived_hint')}">${t('repoDetails.archived')}</span>` : ''}
         </span>
+        <div class="details-header-actions">
+          ${state.nav
+            ? html`<button class="btn btn-ghost btn-icon btn-sm" data-act="prev-repo" ${state.nav.hasPrev ? '' : html`disabled`} title="${t('repoDetails.prev_repo')}" aria-label="${t('repoDetails.prev_repo')}">${icon('chevronLeft')}</button>
+                <button class="btn btn-ghost btn-icon btn-sm" data-act="next-repo" ${state.nav.hasNext ? '' : html`disabled`} title="${t('repoDetails.next_repo')}" aria-label="${t('repoDetails.next_repo')}">${icon('chevronRight')}</button>`
+            : ''}
+          ${state.pathAction
+            ? html`<button class="btn btn-ghost btn-icon btn-sm ${state.pathActive ? 'is-active-tool' : ''}" data-act="start-path" aria-pressed="${Boolean(state.pathActive)}" title="${t('graph.find_path')}" aria-label="${t('graph.find_path')}">${icon('route')}</button>`
+            : ''}
+          <button class="btn btn-ghost btn-icon btn-sm" data-act="copy-link" title="${t('common.copy_link')}" aria-label="${t('common.copy_link')}">${icon('link')}</button>
+          <button class="btn btn-ghost btn-icon btn-sm" data-act="close-details" title="${t('repoDetails.close')}" aria-label="${t('repoDetails.close')}">${icon('x')}</button>
+        </div>
       </div>
-      <div class="details-header-actions">
-        ${state.nav
-          ? html`<button class="btn btn-ghost btn-icon btn-sm" data-act="prev-repo" ${state.nav.hasPrev ? '' : html`disabled`} title="${t('repoDetails.prev_repo')}" aria-label="${t('repoDetails.prev_repo')}">${icon('chevronLeft')}</button>
-              <button class="btn btn-ghost btn-icon btn-sm" data-act="next-repo" ${state.nav.hasNext ? '' : html`disabled`} title="${t('repoDetails.next_repo')}" aria-label="${t('repoDetails.next_repo')}">${icon('chevronRight')}</button>`
-          : ''}
-        ${state.pathAction
-          ? html`<button class="btn btn-ghost btn-icon btn-sm ${state.pathActive ? 'is-active-tool' : ''}" data-act="start-path" aria-pressed="${Boolean(state.pathActive)}" title="${t('graph.find_path')}" aria-label="${t('graph.find_path')}">${icon('route')}</button>`
-          : ''}
-        <button class="btn btn-ghost btn-icon btn-sm" data-act="copy-link" title="${t('common.copy_link')}" aria-label="${t('common.copy_link')}">${icon('link')}</button>
-        <button class="btn btn-ghost btn-icon btn-sm" data-act="close-details" title="${t('repoDetails.close')}" aria-label="${t('repoDetails.close')}">${icon('x')}</button>
-      </div>
+      <div class="details-name"><h2><a href="${node.html_url}" target="_blank" rel="noopener noreferrer" title="${node.full_name}">${node.name}</a></h2><button type="button" class="details-copy-repo" data-act="copy-repo" data-value="${node.full_name}" title="${t('common.copy_repo')}" aria-label="${t('common.copy_repo')}">${icon('copy')}</button></div>
     </div>
-    <div class="details-body ${state.skipSwapAnim ? '' : 'content-swap'}">
+    <div class="details-body">
+      <div class="details-open">
+        ${OPEN_IN.map(({ key, label, url }, i) => html`<a class="btn ${i ? 'btn-outline' : 'btn-primary'}" href="${url(node)}" target="_blank" rel="noopener noreferrer" data-open-key="${key}" aria-keyshortcuts="${key.toUpperCase()}" title="${t(`repoDetails.open_${label.toLowerCase()}`)} (${key.toUpperCase()})">${label}</a>`)}
+        <button type="button" class="btn btn-outline btn-icon" data-act="copy-repo" data-value="git clone https://github.com/${node.full_name}.git" title="${t('repoDetails.copy_clone')}" aria-label="${t('repoDetails.copy_clone')}">${icon('terminal')}</button>
+      </div>
+      <div class="details-about">
+        <p class="details-summary">${summary ? formatInlineCode(summary) : t('repoDetails.no_ai_summary')}</p>
+        ${original ? html`<p class="dim small clamp-2" title="${original}">${formatInlineCode(original)}</p>` : ''}
+      </div>
+      ${topics.length
+        ? html`<div class="badges">${topics.map(({ label, filterable }) =>
+            state.topic !== undefined && filterable
+              ? html`<button class="badge" data-act="topic" data-id="${label}" aria-pressed="${selectedTopic === label.toLowerCase()}" title="${t('search.filter_by_topic', { topic: label })}">${label}</button>`
+              : html`<button class="badge" data-act="tag-query" data-id="${label}" title="${t('search.filter_by_tag', { tag: label })}">${label}</button>`,
+          )}</div>`
+        : ''}
+      ${state.graphLink || homepage
+        ? html`<div class="details-links">
+            ${state.graphLink ? html`<a href="${href('/', { node: String(node.id) })}">${icon('network')}${t('repoDetails.view_in_graph')}</a>` : ''}
+            ${homepage ? html`<a href="${homepage}" target="_blank" rel="noopener noreferrer">${t('repoDetails.homepage')} ${icon('external')}</a>` : ''}
+          </div>`
+        : ''}
       <dl class="facts">
         <div><dt>${t('repoDetails.stars')}</dt><dd class="tabular">${node.stargazers_count.toLocaleString()}</dd></div>
         ${node.language ? html`<div><dt>${t('data.language')}</dt><dd><button class="cluster-tag" data-act="language" data-id="${node.language}" aria-pressed="${state.languages?.has(node.language) ?? false}" title="${t('search.filter_by_language', { language: node.language })}">${node.language}</button></dd></div>` : ''}
@@ -341,26 +377,6 @@ export const renderDetails = (node: GraphNode, state: DetailsState): Raw => {
           : ''}
         ${node.last_commit_time ? html`<div><dt>${t('repoDetails.updated')}</dt><dd class="tabular"><span class="nowrap"><time datetime="${node.last_commit_time}">${formatDate(node.last_commit_time)}</time>${updatedAge ? html` <span class="dim small">(${updatedAge})</span>` : ''}</span></dd></div>` : ''}
       </dl>
-      <div class="details-summary-block">
-        <p class="details-summary ${state.summaryExpanded ? '' : 'is-clamped'}" id="details-summary-text">${summary ? formatInlineCode(summary) : t('repoDetails.no_ai_summary')}</p>
-        ${summary
-          ? html`<button type="button" class="details-summary-toggle" data-act="toggle-summary" aria-expanded="${Boolean(state.summaryExpanded)}" aria-controls="details-summary-text" ${state.summaryExpanded ? '' : html`hidden`}><span>${t(state.summaryExpanded ? 'repoDetails.show_less' : 'repoDetails.show_more')}</span>${icon('chevronDown')}</button>`
-          : ''}
-      </div>
-      ${topics.length
-        ? html`<div class="badges">${topics.map(({ label, filterable }) =>
-            state.topic !== undefined && filterable
-              ? html`<button class="badge" data-act="topic" data-id="${label}" aria-pressed="${selectedTopic === label.toLowerCase()}" title="${t('search.filter_by_topic', { topic: label })}">${label}</button>`
-              : html`<button class="badge" data-act="tag-query" data-id="${label}" title="${t('search.filter_by_tag', { tag: label })}">${label}</button>`,
-          )}</div>`
-        : ''}
-      ${state.graphLink ? html`<a class="btn btn-outline btn-sm details-graph-link" href="${href('/', { node: String(node.id) })}">${t('repoDetails.view_in_graph')}</a>` : ''}
-      <div class="details-links">
-        <a href="${node.html_url}" target="_blank" rel="noopener noreferrer">GitHub ${icon('external')}</a>
-        ${homepage ? html`<a href="${homepage}" target="_blank" rel="noopener noreferrer">${t('repoDetails.homepage')} ${icon('external')}</a>` : ''}
-        <a href="https://deepwiki.com/${node.full_name}" target="_blank" rel="noopener noreferrer">DeepWiki ${icon('external')}</a>
-        <a href="https://zread.ai/${node.full_name}" target="_blank" rel="noopener noreferrer">zRead ${icon('external')}</a>
-      </div>
       <section class="details-related">
         <h3>${t('repoDetails.relatedRepos')}</h3>
         <div class="toggle-group">
@@ -369,8 +385,11 @@ export const renderDetails = (node: GraphNode, state: DetailsState): Raw => {
           ${toggle('sameTags', t('repoDetails.sameTags'))}
           ${toggle('sameLang', t('repoDetails.sameLang'))}
         </div>
-        <div class="related-panel content-swap">
+        <div class="related-panel">
           ${current.length ? html`<div class="related-list">${current.map((entry) => relatedItem(entry, Boolean(state.pathAction)))}</div>` : html`<p class="muted small related-empty">${t(emptyKey)}</p>`}
+          ${state.relatedTab === 'sameLang' && !state.graphLink && sameLanguage > current.length + 1
+            ? html`<a class="link-btn related-all" href="${href('/data', { language: node.language! })}">${t('repoDetails.all_in_language', { count: sameLanguage, language: node.language! })}</a>`
+            : ''}
         </div>
       </section>
     </div>
@@ -394,30 +413,4 @@ export const renderHoverCard = (node: GraphNode): Raw => {
         </div>`
       : ''}
   </div>`;
-};
-
-export const syncDetailsSummary = (region: ParentNode | null): void => {
-  if (!region) return;
-  const text = region.querySelector<HTMLElement>('.details-summary');
-  const btn = region.querySelector<HTMLButtonElement>('[data-act="toggle-summary"]');
-  if (!text || !btn) return;
-  if (btn.getAttribute('aria-expanded') === 'true') {
-    btn.hidden = false;
-    return;
-  }
-  btn.hidden = text.scrollHeight <= text.clientHeight + 2;
-};
-
-export const toggleDetailsSummary = (region: ParentNode | null, state: DetailsState): void => {
-  if (!region) return;
-  const text = region.querySelector<HTMLElement>('.details-summary');
-  const btn = region.querySelector<HTMLButtonElement>('[data-act="toggle-summary"]');
-  const label = btn?.querySelector('span');
-  if (!text || !btn || !label) return;
-  const expanded = !state.summaryExpanded;
-  state.summaryExpanded = expanded;
-  text.classList.toggle('is-clamped', !expanded);
-  btn.setAttribute('aria-expanded', String(expanded));
-  label.textContent = t(expanded ? 'repoDetails.show_less' : 'repoDetails.show_more');
-  if (!expanded) syncDetailsSummary(region);
 };

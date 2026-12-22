@@ -1,5 +1,5 @@
-import { focusRelatedItem, focusRelatedTab, moveRelatedItem, moveRelatedTab, renderDetails, syncDetailsSummary, toggleDetailsSummary, type DetailsState } from '../graph/details';
-import { readCsvParam } from '../graph/route';
+import { focusRelatedItem, focusRelatedTab, moveRelatedItem, moveRelatedTab, openFromKey, renderDetails, type DetailsState } from '../graph/details';
+import { currentClusters, readCsvParam } from '../graph/route';
 import { avatarUrl, html, onAction, qs, type Raw } from '../html';
 import { t } from '../i18n';
 import { icon } from '../icons';
@@ -8,7 +8,7 @@ import { renderSelect, setSelectValue } from '../select';
 import { site } from '../site';
 import { store } from '../store';
 import { UNCATEGORIZED_LIST_ID, type ClusterInfo, type GraphNode } from '../types';
-import { arrowListNav, avatarMarkup, compactCount, copyWithFeedback, downloadFile, errorState, formatDate, highlightMatch, loadingState, preserveFocus, reducedMotion, repoNameMarkup, reposToCsv, reposToMarkdown, reposToObsidianCanvas, stripInlineCode } from './common';
+import { arrowListNav, avatarMarkup, compactCount, copyWithFeedback, errorState, exportMenu, exportRepos, formatDate, highlightMatch, loadingState, preserveFocus, readExportMenu, reducedMotion, repoNameMarkup, searchReasons, stripInlineCode } from './common';
 import {
   DATA_PAGE_SIZES,
   filterRepos,
@@ -20,6 +20,7 @@ import {
   readPage,
   readPageSize,
   readSort,
+  sortForQuery,
   sortRepos,
   starMonth,
   writeLanguages,
@@ -30,6 +31,7 @@ import {
 } from './dataQuery';
 
 const SORT_OPTIONS: [SortField, string][] = [
+  ['relevance', 'data.relevance'],
   ['starred_at', 'data.starred_date'],
   ['name', 'data.repository'],
   ['stargazers_count', 'data.stars'],
@@ -83,13 +85,20 @@ export const mountData = (root: HTMLElement): (() => void) => {
   let cache: { nodes: GraphNode[]; key: string; rows: GraphNode[]; ids: number[]; counts: Map<number, number> } | undefined;
   const queryResults = () => {
     const nodes = store.nodes;
+    if (store.data) q.clusters = new Set(currentClusters(q.clusters, store.data));
     const key = JSON.stringify([q.query, [...q.clusters], [...q.languages], [...q.lists], q.month, q.topic, sort.field, sort.direction]);
     if (cache?.nodes === nodes && cache.key === key) return cache;
-    const matches = filterRepos(nodes, { ...q, clusters: new Set() }, store.repoSearchText);
+    const hits = store.search(q.query);
+    const matches = filterRepos(nodes, { ...q, clusters: new Set() }, hits);
     const counts = new Map<number, number>();
     for (const { cluster_id: id } of matches) if (id != null) counts.set(id, (counts.get(id) ?? 0) + 1);
-    const rows = sortRepos(q.clusters.size ? matches.filter((n) => n.cluster_id != null && q.clusters.has(n.cluster_id)) : matches, sort);
+    const rows = sortRepos(q.clusters.size ? matches.filter((n) => n.cluster_id != null && q.clusters.has(n.cluster_id)) : matches, sort, hits);
     return (cache = { nodes, key, rows, ids: rows.map((n) => n.id), counts });
+  };
+
+  const setQuery = (next: string) => {
+    sort = sortForQuery(sort, q.query, next);
+    q.query = next;
   };
 
   const syncUrl = () => {
@@ -109,6 +118,9 @@ export const mountData = (root: HTMLElement): (() => void) => {
     navigate('/data', p, true);
   };
 
+  const hitOf = (r: GraphNode) => (q.query.trim() ? store.search(q.query).get(r.id) : undefined);
+  const marksOf = (r: GraphNode) => hitOf(r)?.marks ?? [];
+
   const activeFilters = () => Boolean(q.clusters.size || q.languages.size || q.lists.size || q.query.trim() || q.month || q.topic);
 
   const sortHeader = (label: string, field: SortField, cls = '') => {
@@ -126,23 +138,28 @@ export const mountData = (root: HTMLElement): (() => void) => {
     if (store.error) return void (root.innerHTML = errorState(store.error).value);
     root.innerHTML = html`<div class="data-page">
       <div class="data-main">
-        <div class="data-toolbar">
-          <label class="search-input data-search">
-            ${icon('search')}
-            <input type="search" data-search placeholder="${t('data.search_placeholder')}" aria-label="${t('data.search_placeholder')}" />
-            <button type="button" class="search-clear" data-act="clear-search" aria-label="${t('common.clear_search')}" hidden>${icon('x')}</button>
-          </label>
-          <div class="data-selects" data-region="selects"></div>
-          <div class="mobile-sort">
-            ${renderSelect({
-              attrs: html`data-sort-field`,
-              ariaLabel: t('data.sort'),
-              value: sort.field,
-              options: SORT_OPTIONS.map(([v, l]) => ({ value: v, label: t(l) })),
-            })}
-            <button class="btn btn-outline btn-icon" data-act="sort-dir" aria-label="${t('data.sort_direction')}" data-region="sort-dir"></button>
-          </div>
+        <div class="data-head">
+          <h1 class="page-title">${t('data.title')}</h1>
           <span class="data-count muted tabular" data-region="count" aria-live="polite"></span>
+          <div class="data-toolbar">
+            <label class="search-input data-search">
+              ${icon('search')}
+              <input type="search" data-search placeholder="${t('data.search_placeholder')}" aria-label="${t('data.search_placeholder')}" />
+              <button type="button" class="search-clear" data-act="clear-search" aria-label="${t('common.clear_search')}" hidden>${icon('x')}</button>
+            </label>
+            <div class="data-selects" data-region="selects"></div>
+            <div class="mobile-sort">
+              ${renderSelect({
+                attrs: html`data-sort-field`,
+                ariaLabel: t('data.sort'),
+                value: sort.field,
+                options: SORT_OPTIONS.map(([v, l]) => ({ value: v, label: t(l) })),
+              })}
+              <button class="btn btn-outline btn-icon" data-act="sort-dir" aria-label="${t('data.sort_direction')}" data-region="sort-dir"></button>
+            </div>
+            <span data-region="clear"></span>
+          </div>
+          <span class="data-export" data-region="export">${exportMenu(['csv', 'md', 'canvas'])}</span>
         </div>
         <div class="data-chips" data-region="chips"></div>
         <div class="data-body" data-region="table"></div>
@@ -178,15 +195,13 @@ export const mountData = (root: HTMLElement): (() => void) => {
       return;
     }
     const sameRepo = renderedDetailsId === node.id;
-    if (!sameRepo) details.summaryExpanded = false;
     const prevScroll = sameRepo ? (region.querySelector<HTMLElement>('.details-body')?.scrollTop ?? 0) : 0;
     renderedDetailsId = node.id;
     region.inert = false;
     const { ids } = queryResults();
     const idx = ids.indexOf(node.id);
     const nav = idx >= 0 && ids.length > 1 ? { hasPrev: idx > 0, hasNext: idx < ids.length - 1 } : undefined;
-    region.innerHTML = renderDetails(node, { ...details, skipSwapAnim: sameRepo, topic: q.topic, month: q.month, nav, languages: q.languages, lists: q.lists, clusters: q.clusters }).value;
-    syncDetailsSummary(region);
+    region.innerHTML = renderDetails(node, { ...details, topic: q.topic, month: q.month, nav, languages: q.languages, lists: q.lists, clusters: q.clusters }).value;
     if (sameRepo && prevScroll > 0) {
       const body = region.querySelector<HTMLElement>('.details-body');
       if (body) body.scrollTop = prevScroll;
@@ -254,11 +269,9 @@ export const mountData = (root: HTMLElement): (() => void) => {
       const totalStars = filtered.reduce((s, r) => s + r.stargazers_count, 0);
       const starsStr = totalStars >= 1_000_000 ? `${(totalStars / 1_000_000).toFixed(1).replace(/\.0$/, '')}M` : compactCount(totalStars);
       el('[data-region="count"]').innerHTML = html`${all.length ? html`<span>${t('data.shown_of_total', { shown: filtered.length, total: all.length })}</span>` : ''}
-        ${filtered.length ? html`<span class="stars dim small hide-sm">${icon('star')}${starsStr}</span>` : ''}
-        ${activeFilters() ? html`<button class="link-btn" data-act="clear">${t('common.clear_filters')}</button>` : ''}
-        ${filtered.length
-          ? html`<span class="data-export-group"><button class="btn btn-outline btn-sm data-export-btn" data-act="export-csv" title="${t('common.export_csv')}" aria-label="${t('common.export_csv')}">${icon('download')}<span class="hide-sm">CSV</span></button><button class="btn btn-outline btn-sm data-export-btn" data-act="export-md" title="${t('common.export_md')}" aria-label="${t('common.export_md')}">${icon('fileText')}<span class="hide-sm">MD</span></button><button class="btn btn-outline btn-sm data-export-btn" data-act="export-canvas" title="${t('common.export_canvas')}" aria-label="${t('common.export_canvas')}">${icon('network')}<span class="hide-sm">Canvas</span></button></span>`
-          : ''}`.value;
+        ${filtered.length ? html`<span class="stars dim hide-sm">${icon('star')}${starsStr}</span>` : ''}`.value;
+      el('[data-region="clear"]').innerHTML = activeFilters() ? html`<button class="link-btn" data-act="clear">${t('common.clear_filters')}</button>`.value : '';
+      el('[data-region="export"]').hidden = !filtered.length;
 
       const starLists = store.data?.star_lists ?? [];
       const listMap = new Map(starLists.map((l) => [l.id, l]));
@@ -319,7 +332,7 @@ export const mountData = (root: HTMLElement): (() => void) => {
         ${activeFilters() ? html`<button class="btn btn-outline" data-act="clear">${t('common.clear_filters')}</button>` : html`<p class="muted">${t('data.empty_hint')}</p><a class="btn btn-primary" href="#/settings">${t('common.sync_now')}</a>`}
       </div>`;
       const repoBtn = (r: GraphNode) =>
-        html`<button class="repo-link" data-act="select" data-id="${r.id}" aria-controls="data-details">${avatarMarkup(r.owner, avatarUrl(r.owner_avatar_url, 40), 'avatar avatar-xs')}<span class="truncate">${repoNameMarkup(r.owner, r.name, q.query)}</span>${r.archived ? html`<span class="badge badge-archived">${t('repoDetails.archived')}</span>` : ''}</button>`;
+        html`<button class="repo-link" data-act="select" data-id="${r.id}" title="${r.full_name}" aria-controls="data-details">${avatarMarkup(r.owner, avatarUrl(r.owner_avatar_url, 40), 'avatar avatar-xs')}<span class="truncate">${repoNameMarkup(r.owner, r.name, marksOf(r))}</span>${r.archived ? html`<span class="badge">${t('repoDetails.archived')}</span>` : ''}</button>`;
 
       el('[data-region="table"]').innerHTML = html`
         <div class="table-scroll desktop-only">
@@ -337,7 +350,7 @@ export const mountData = (root: HTMLElement): (() => void) => {
               const summaryText = stripInlineCode(r.ai_summary || r.description || '');
               return html`<tr data-row="${r.id}" class="${r.id === selectedId ? 'is-selected' : ''}">
                 <td><div class="repo-cell">${repoBtn(r)}<a class="repo-ext-link" href="${r.html_url}" target="_blank" rel="noopener noreferrer" title="${t('graph.open_github')}" aria-label="${t('graph.open_github')}: ${r.full_name}">${icon('external')}</a></div></td>
-                <td><p class="clamp-2 muted" title="${summaryText}">${summaryText ? highlightMatch(summaryText, q.query) : '—'}</p></td>
+                <td><p class="clamp-2 muted" title="${summaryText}">${summaryText ? highlightMatch(summaryText, marksOf(r)) : '—'}</p>${searchReasons(hitOf(r))}</td>
                 <td class="muted truncate col-opt">${languageButton(r.language, q.languages.has(r.language ?? ''))}</td>
                 <td class="num tabular">${r.stargazers_count.toLocaleString()}</td>
                 <td>${clusterTag(r.cluster_id != null ? clusterMap.get(r.cluster_id) : undefined, r.cluster_id != null && q.clusters.has(r.cluster_id))}</td>
@@ -353,7 +366,8 @@ export const mountData = (root: HTMLElement): (() => void) => {
             const summaryText = stripInlineCode(r.ai_summary || r.description || '');
             return html`<li data-row="${r.id}" class="${r.id === selectedId ? 'is-selected' : ''}">
               ${repoBtn(r)}
-              <p class="clamp-2 muted small">${summaryText ? highlightMatch(summaryText, q.query) : t('data.no_summary')}</p>
+              <p class="clamp-2 muted small">${summaryText ? highlightMatch(summaryText, marksOf(r)) : t('data.no_summary')}</p>
+              ${searchReasons(hitOf(r))}
               <div class="repo-meta small muted">
                 <span class="stars tabular">${icon('star')}${r.stargazers_count.toLocaleString()}</span>
                 ${languageButton(r.language, q.languages.has(r.language ?? ''))}
@@ -435,7 +449,6 @@ export const mountData = (root: HTMLElement): (() => void) => {
       'prev-repo': () => stepSelectedRepo(-1),
       'next-repo': () => stepSelectedRepo(1),
       'close-details': () => select(null),
-      'toggle-summary': () => toggleDetailsSummary(root.querySelector('[data-region="details"]'), details),
       'related-tab': (btn) => {
         details.relatedTab = btn.dataset.tab as DetailsState['relatedTab'];
         renderDetailsRegion();
@@ -509,7 +522,7 @@ export const mountData = (root: HTMLElement): (() => void) => {
         refreshDetails();
       },
       'clear-search': () => {
-        q.query = '';
+        setQuery('');
         const input = root.querySelector<HTMLInputElement>('[data-search]');
         if (input) {
           input.value = '';
@@ -522,28 +535,10 @@ export const mountData = (root: HTMLElement): (() => void) => {
       'tag-query': (btn) => {
         const tag = btn.dataset.id ?? '';
         if (!tag) return;
-        q.query = tag;
+        setQuery(tag);
         const input = root.querySelector<HTMLInputElement>('[data-search]');
         if (input) input.value = tag;
         update();
-      },
-      'export-csv': () => {
-        const { rows } = queryResults();
-        if (rows.length) downloadFile(`mynebula-stars-${new Date().toISOString().slice(0, 10)}.csv`, reposToCsv(rows, store.data?.clusters ?? []), 'text/csv;charset=utf-8');
-      },
-      'export-md': () => {
-        const { rows } = queryResults();
-        if (rows.length) downloadFile(`mynebula-stars-${new Date().toISOString().slice(0, 10)}.md`, reposToMarkdown(rows, store.data?.clusters ?? [], site.name), 'text/markdown;charset=utf-8');
-      },
-      'export-canvas': () => {
-        const { rows } = queryResults();
-        if (rows.length) {
-          downloadFile(
-            `mynebula-stars-${new Date().toISOString().slice(0, 10)}.canvas`,
-            reposToObsidianCanvas(rows, store.data?.edges ?? [], store.data?.clusters ?? []),
-            'application/json;charset=utf-8',
-          );
-        }
       },
       clear: () => {
         Object.assign(q, { query: '', clusters: new Set(), languages: new Set(), lists: new Set(), month: null, topic: null });
@@ -572,13 +567,15 @@ export const mountData = (root: HTMLElement): (() => void) => {
     if (clearBtn) clearBtn.hidden = !target.value;
     window.clearTimeout(searchTimer);
     searchTimer = window.setTimeout(() => {
-      q.query = target.value;
+      setQuery(target.value);
       update();
     }, 150);
   };
   const onChange = (e: Event) => {
     const target = e.target as HTMLButtonElement | HTMLSelectElement;
-    if (target.matches('[data-page-size]')) {
+    const format = readExportMenu(target);
+    if (format) exportRepos(format, queryResults().rows);
+    else if (target.matches('[data-page-size]')) {
       pageSize = Number(target.value);
       update(true, false);
     } else if (target.matches('[data-sort-field]')) {
@@ -616,6 +613,7 @@ export const mountData = (root: HTMLElement): (() => void) => {
       }
       if (e.key.toLowerCase() === 'j' && selectedId != null) return e.preventDefault(), stepSelectedRepo(1);
       if (e.key.toLowerCase() === 'k' && selectedId != null) return e.preventDefault(), stepSelectedRepo(-1);
+      if (selectedId != null && openFromKey(e, root)) return;
     }
     if (e.key === 'Escape' && selectedId != null && !document.querySelector('.palette')) select(null);
   };
@@ -630,12 +628,10 @@ export const mountData = (root: HTMLElement): (() => void) => {
     if (Number.isFinite(id)) select(id);
   };
 
-  const onResize = () => syncDetailsSummary(root.querySelector('[data-region="details"]'));
   root.addEventListener('click', onRowClick);
   root.addEventListener('input', onInput);
   root.addEventListener('change', onChange);
   document.addEventListener('keydown', onKey);
-  window.addEventListener('resize', onResize, { passive: true });
   return () => {
     window.clearTimeout(searchTimer);
     window.clearTimeout(detailsClearTimer);
@@ -644,6 +640,5 @@ export const mountData = (root: HTMLElement): (() => void) => {
     root.removeEventListener('input', onInput);
     root.removeEventListener('change', onChange);
     document.removeEventListener('keydown', onKey);
-    window.removeEventListener('resize', onResize);
   };
 };

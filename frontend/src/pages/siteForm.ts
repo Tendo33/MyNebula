@@ -118,14 +118,6 @@ const readDraft = (form: HTMLFormElement): SiteDraft => {
   return { repository: val('repository'), name: val('name'), tagline: val('tagline'), description: val('description'), icon: val('icon'), themeColor: val('themeColor'), defaultLanguage: lang === 'en' || lang === 'zh' ? lang : 'auto', url: val('url') };
 };
 
-const shake = (el: HTMLElement | null) => {
-  if (!el) return;
-  el.classList.remove('is-shaking');
-  void el.offsetWidth;
-  el.classList.add('is-shaking');
-  el.addEventListener('animationend', () => el.classList.remove('is-shaking'), { once: true });
-};
-
 const markInvalid = (form: HTMLFormElement, fieldName: SiteField | undefined): void => {
   form.querySelectorAll<HTMLElement>('[aria-invalid]').forEach((el) => el.removeAttribute('aria-invalid'));
   if (!fieldName) return;
@@ -133,7 +125,6 @@ const markInvalid = (form: HTMLFormElement, fieldName: SiteField | undefined): v
   if (disclosure && fieldName !== 'token') disclosure.open = true;
   const input = form.querySelector<HTMLElement>(`#${FIELD_ID[fieldName]}`);
   input?.setAttribute('aria-invalid', 'true');
-  shake(input);
   if (input && !input.hasAttribute('disabled')) input.focus();
 };
 
@@ -158,7 +149,6 @@ const syncSiteForm = (invalid?: SiteField): void => {
   if (statusNode) {
     statusNode.dataset.kind = status.kind;
     statusNode.textContent = statusMessage();
-    if (status.kind === 'error') shake(statusNode);
   }
   markInvalid(form, status.kind === 'error' ? invalid : undefined);
 };

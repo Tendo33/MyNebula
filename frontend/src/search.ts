@@ -1,5 +1,5 @@
 import { normalizeTag } from '../../pipeline/synonyms.ts';
-import type { ClusterInfo, GraphNode } from './types';
+import type { GraphNode } from './types';
 
 export { normalizeTag };
 
@@ -47,7 +47,9 @@ const LANG_ALIASES: Record<string, string> = {
   cs: 'c#',
 };
 
-const parseParts = (normalized: string): ParsedQuery => {
+/** Split operators (`lang:`, `stars:`, `tag:`, `-word`…) from the free text of a query. */
+export const parseQuery = (query: string | null | undefined): ParsedQuery => {
+  const normalized = normalizeSearchQuery(query);
   const out: ParsedQuery = {
     minStars: null,
     minInclusive: false,
@@ -164,17 +166,9 @@ const parseParts = (normalized: string): ParsedQuery => {
   return out;
 };
 
-/** Plain positive text terms for UI match highlighting (excludes operators and negations). */
-export const extractHighlightTerms = (query: string | null | undefined): string[] => {
-  const norm = normalizeSearchQuery(query);
-  return norm ? parseParts(norm).terms : [];
-};
-
 /** True when the query contains only structured operators / negations and no plain text terms. */
 export const isOperatorOnlyQuery = (query: string | null | undefined): boolean => {
-  const norm = normalizeSearchQuery(query);
-  if (!norm) return false;
-  const parsed = parseParts(norm);
+  const parsed = parseQuery(query);
   return parsed.hasOperators && parsed.terms.length === 0;
 };
 
@@ -195,69 +189,28 @@ const repoMatchesTag = (repo: GraphNode, needle: string): boolean => {
   return false;
 };
 
-export const repoSearchMatcher = (query: string | null | undefined) => {
-  const norm = normalizeSearchQuery(query);
-  if (!norm) return (_repo: GraphNode, _text?: string) => true;
-  const p = parseParts(norm);
-  return (repo: GraphNode, text?: string) => {
-    if (p.minStars !== null && (p.minInclusive ? repo.stargazers_count < p.minStars : repo.stargazers_count <= p.minStars)) return false;
-    if (p.maxStars !== null && (p.maxInclusive ? repo.stargazers_count > p.maxStars : repo.stargazers_count >= p.maxStars)) return false;
-    if (p.langs.length) {
-      const lang = (repo.language ?? '').toLowerCase();
-      if (!lang || !p.langs.some((l) => lang === l)) return false;
-    }
-    if (p.excludeLangs.length) {
-      const lang = (repo.language ?? '').toLowerCase();
-      if (lang && p.excludeLangs.some((l) => lang === l)) return false;
-    }
-    if (p.owners.length && !p.owners.some((o) => repo.owner.toLowerCase().includes(o))) return false;
-    if (p.excludeOwners.length && p.excludeOwners.some((o) => repo.owner.toLowerCase().includes(o))) return false;
-    if (p.tags.length && !p.tags.every((tag) => repoMatchesTag(repo, tag))) return false;
-    if (p.excludeTags.length && p.excludeTags.some((tag) => repoMatchesTag(repo, tag))) return false;
-    if (p.licenses.length) {
-      const lic = (repo.license ?? '').toLowerCase();
-      if (!lic || !p.licenses.some((l) => lic.includes(l))) return false;
-    }
-    if (p.flags.archived !== undefined && Boolean(repo.archived) !== p.flags.archived) return false;
-    if (p.flags.fork !== undefined && Boolean(repo.fork) !== p.flags.fork) return false;
-    if (p.flags.hasSummary !== undefined && Boolean(repo.ai_summary?.trim()) !== p.flags.hasSummary) return false;
-    if (p.flags.hasHomepage !== undefined && Boolean(repo.homepage?.trim()) !== p.flags.hasHomepage) return false;
-    if (p.flags.hasLicense !== undefined && Boolean(repo.license?.trim()) !== p.flags.hasLicense) return false;
-    if (!p.terms.length && !p.excludes.length) return true;
-    const hay = text ?? buildRepoSearchText(repo);
-    if (p.terms.length && !p.terms.every((t) => hay.includes(t))) return false;
-    if (p.excludes.length && p.excludes.some((t) => hay.includes(t))) return false;
-    return true;
-  };
-};
-
-/** Pre-parses a search query once so ranking many candidate repos avoids repeated regex/token parsing. */
-export const createRepoRanker = (query: string): ((repo: GraphNode) => number) => {
-  const norm = normalizeSearchQuery(query);
-  if (!norm) return () => 0;
-  const { terms } = parseParts(norm);
-  if (!terms.length) return () => 1;
-  return (repo: GraphNode): number => {
-    const name = repo.name.toLowerCase();
-    const full = repo.full_name.toLowerCase();
-    const lang = (repo.language ?? '').toLowerCase();
-    const tags = [...(repo.topics ?? []), ...(repo.ai_tags ?? [])].map((v) => v.trim().toLowerCase());
-    let score = name === norm ? 120 : name.startsWith(norm) ? 90 : name.includes(norm) ? 70 : full.includes(norm) ? 55 : 0;
-    for (const t of terms) {
-      score += name === t ? 60 : name.startsWith(t) ? 40 : name.includes(t) ? 28 : full.includes(t) ? 20 : tags.includes(t) ? 24 : lang === t ? 18 : 5;
-    }
-    return score;
-  };
-};
-
-export const rankRepoMatch = (repo: GraphNode, query: string): number => createRepoRanker(query)(repo);
-
-export const matchesRepoSearch = (repo: GraphNode, query: string | null | undefined, text?: string): boolean =>
-  repoSearchMatcher(query)(repo, text);
-
-export const matchesClusterSearch = (cluster: Pick<ClusterInfo, 'name' | 'description' | 'keywords'>, query: string): boolean => {
-  const norm = normalizeSearchQuery(query);
-  return !norm || [cluster.name, cluster.description, ...(cluster.keywords ?? [])].some((v) => v?.toLowerCase().includes(norm));
+/** The structured half of a query: stars, language, owner, tag, license, and flags. */
+export const matchesOperators = (p: ParsedQuery, repo: GraphNode): boolean => {
+  const stars = repo.stargazers_count;
+  if (p.minStars !== null && (p.minInclusive ? stars < p.minStars : stars <= p.minStars)) return false;
+  if (p.maxStars !== null && (p.maxInclusive ? stars > p.maxStars : stars >= p.maxStars)) return false;
+  const lang = (repo.language ?? '').toLowerCase();
+  if (p.langs.length && !p.langs.includes(lang)) return false;
+  if (lang && p.excludeLangs.includes(lang)) return false;
+  const owner = repo.owner.toLowerCase();
+  if (p.owners.length && !p.owners.some((o) => owner.includes(o))) return false;
+  if (p.excludeOwners.some((o) => owner.includes(o))) return false;
+  if (!p.tags.every((tag) => repoMatchesTag(repo, tag))) return false;
+  if (p.excludeTags.some((tag) => repoMatchesTag(repo, tag))) return false;
+  const license = (repo.license ?? '').toLowerCase();
+  if (p.licenses.length && !(license && p.licenses.some((l) => license.includes(l)))) return false;
+  const { archived, fork, hasSummary, hasHomepage, hasLicense } = p.flags;
+  if (archived !== undefined && Boolean(repo.archived) !== archived) return false;
+  if (fork !== undefined && Boolean(repo.fork) !== fork) return false;
+  if (hasSummary !== undefined && Boolean(repo.ai_summary?.trim()) !== hasSummary) return false;
+  if (hasHomepage !== undefined && Boolean(repo.homepage?.trim()) !== hasHomepage) return false;
+  if (hasLicense !== undefined && Boolean(license.trim()) !== hasLicense) return false;
+  return true;
 };
 
 export const matchesFacetSearch = (value: string | null | undefined, query: string): boolean => {
@@ -306,7 +259,7 @@ export const detailTopicLabels = (topics: string[] = [], tags: string[] = []): {
     if (!key || seen.has(key)) continue;
     seen.add(key);
     out.push({ label, filterable: topicKeys.has(key) });
-    if (out.length === 4) break;
+    if (out.length === 8) break;
   }
   return out;
 };

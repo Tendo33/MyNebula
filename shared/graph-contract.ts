@@ -6,31 +6,40 @@
  * lockstep so offline layout coordinates and interactive browser dragging agree.
  */
 
-export const LAYOUT_ALGO_VERSION = 2;
+export const LAYOUT_ALGO_VERSION = 3;
 
-export const SCORING_WEIGHTS = {
-  semantic: 0.65,
-  tag: 0.2,
-  list: 0.1,
-  language: 0.05,
-} as const;
+/**
+ * Edge weights, measured with `eval/relations.ts`. A pair with embeddings ignores language: most
+ * stars share one or two languages, so it linked unrelated repos. Without embeddings tags decide, and
+ * list and language only break ties; the result is rescaled to 0..1.
+ */
+export const SCORING_WEIGHTS = { semantic: 0.5, tag: 0.45, list: 0.05 } as const;
+export const META_WEIGHTS = { tag: 0.3, list: 0.02, language: 0.01 } as const;
 
 export const LAYOUT_PHYSICS = {
-  alphaDecay: 0.03,
+  alphaDecay: 0.022,
   velocityDecay: 0.4,
-  linkDistanceBase: 24,
-  linkDistanceSpan: 110,
+  linkDistanceBase: 26,
+  linkDistanceSpan: 34,
   linkRadiusScale: 0.6,
-  linkStrengthBase: 0.3,
-  linkStrengthSpan: 0.7,
-  chargeBase: -40,
-  chargeRadiusFactor: -3,
-  chargeMaxDistance: 420,
-  collidePadding: 2,
-  collideStrength: 0.8,
+  linkStrengthBase: 0.35,
+  linkStrengthSpan: 0.9,
+  /** Links between groups barely pull, so a group stays one island. */
+  crossLinkScale: 0.04,
+  chargeBase: -30,
+  chargeRadiusFactor: -2,
+  chargeMaxDistance: 140,
+  collidePadding: 15,
+  collideRadiusScale: 0.7,
+  collideStrength: 0.9,
   collideIterations: 2,
-  clusterCohesion: 0.12,
-  centerStrength: 0.035,
+  clusterCohesion: 0.16,
+  islandFill: 1.35,
+  islandGap: 50,
+  islandLabelGap: 58,
+  islandPush: 1.6,
+  centerStrengthX: 0.034,
+  centerStrengthY: 0.052,
 } as const;
 
 export interface EdgeSignals {

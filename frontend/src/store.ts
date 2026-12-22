@@ -3,7 +3,8 @@ import { UNCATEGORIZED_LIST_ID } from './types';
 import { buildAdjacency, emptyFilters, filterNodes, type Filters } from './filters';
 import { buildWeightedAdjacency, computeBridgeRepos, type BridgeInfo, type WeightedNeighbor } from './graph/path';
 import { upgradeClusterColor } from './graph/style';
-import { buildRepoSearchText, normalizeTag } from './search';
+import { normalizeTag } from './search';
+import { createRepoSearch, type SearchHits } from './searchIndex';
 
 export interface Settings {
   showTrajectories: boolean;
@@ -71,7 +72,8 @@ class Store {
   normalizedTagsByNode = new Map<number, ReadonlySet<string>>();
   nodesByTag = new Map<string, GraphNode[]>();
   nodesByLanguage = new Map<string, GraphNode[]>();
-  private searchText = new Map<number, string>();
+  /** The one search behind the graph, the Data page, and the palette. */
+  search: (query: string) => SearchHits = createRepoSearch([]);
   private visibleCache: { filters: Filters; data: GraphPayload; nodes: GraphNode[] } | null = null;
   private listeners = new Map<Topic, Set<() => void>>();
 
@@ -94,7 +96,7 @@ class Store {
     try {
       const response = await fetch(dataUrl('graph.json'), { cache: 'no-cache' });
       // No export yet. Hosts with an SPA fallback answer 200 with index.html.
-      if (response.status === 404 || !response.headers.get('content-type')?.includes('json')) {
+      if (response.status === 404 || (response.ok && !response.headers.get('content-type')?.includes('json'))) {
         this.setData(null);
         return;
       }
@@ -145,7 +147,7 @@ class Store {
     }
     for (const list of byLang.values()) list.sort((a, b) => b.stargazers_count - a.stargazers_count || a.id - b.id);
     this.nodesByLanguage = byLang;
-    this.searchText = new Map(nodes.map((node) => [node.id, buildRepoSearchText(node)]));
+    this.search = createRepoSearch(nodes);
     this.visibleCache = null;
     this.emit('data');
   }
@@ -154,16 +156,11 @@ class Store {
     return this.data?.nodes ?? [];
   }
 
-  /** Search text built once at load. Data and the palette reuse it. */
-  get repoSearchText(): ReadonlyMap<number, string> {
-    return this.searchText;
-  }
-
   get visibleNodes(): GraphNode[] {
     if (!this.data) return [];
     const cache = this.visibleCache;
     if (cache && cache.filters === this.filters && cache.data === this.data) return cache.nodes;
-    const nodes = filterNodes(this.data.nodes, this.data.timeline, this.filters, this.searchText, this.bridgeIds);
+    const nodes = filterNodes(this.data.nodes, this.data.timeline, this.filters, this.search(this.filters.query), this.bridgeIds);
     this.visibleCache = { filters: this.filters, data: this.data, nodes };
     return nodes;
   }

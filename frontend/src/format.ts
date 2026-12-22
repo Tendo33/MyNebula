@@ -1,5 +1,5 @@
 import { html, type Raw } from './html';
-import { extractHighlightTerms } from './search';
+import { queryTerms } from './searchIndex';
 import type { ClusterInfo, GraphEdge, GraphNode } from './types';
 
 /** Strip single-line Markdown code backticks for plain-text previews and tooltips. */
@@ -14,19 +14,24 @@ export const formatInlineCode = (text: string): Raw => {
 };
 
 /** Highlight query terms inside plain text safely (all text is HTML-escaped). */
-export const highlightMatch = (text: string, query: string): Raw => {
-  const terms = extractHighlightTerms(query);
+export const highlightMatch = (text: string, query: string | readonly string[]): Raw => {
+  const terms = typeof query === 'string' ? queryTerms(query).map((term) => term.text) : query;
   if (!terms.length || !text) return html`${text}`;
-  const escaped = terms.map((term) => term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
-  const re = new RegExp(`(${escaped.join('|')})`, 'gi');
-  const parts = text.split(re);
+  const patterns = [...terms]
+    .sort((a, b) => b.length - a.length)
+    .map((term) => {
+      const escaped = term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/ /g, '[-_ /]+');
+      // "run" should light up in "running", not in "prune".
+      return /^[a-z0-9]{1,3}$/.test(term) ? `(?<![a-z0-9])${escaped}` : escaped;
+    });
+  const parts = text.split(new RegExp(`(${patterns.join('|')})`, 'gi'));
   if (parts.length === 1) return html`${text}`;
   return html`${parts.map((part, i) => (i % 2 === 1 ? html`<mark class="hl">${part}</mark>` : part))}`;
 };
 
 /** Split `owner/name` with a quieter owner prefix for faster scanning; highlights matches when `query` is set. */
-export const repoNameMarkup = (owner: string, name: string, query = ''): Raw =>
-  query.trim()
+export const repoNameMarkup = (owner: string, name: string, query: string | readonly string[] = ''): Raw =>
+  query.length
     ? html`<span class="repo-owner">${highlightMatch(owner, query)}/</span><span class="repo-name">${highlightMatch(name, query)}</span>`
     : html`<span class="repo-owner">${owner}/</span><span class="repo-name">${name}</span>`;
 

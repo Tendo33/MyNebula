@@ -6,7 +6,7 @@ import { site } from '../site';
 import { store } from '../store';
 import { getTheme, setTheme, type ThemePreference } from '../theme';
 import { UNCATEGORIZED_LIST_ID } from '../types';
-import { copyWithFeedback, downloadFile, reposToCsv, reposToMarkdown, reposToObsidianCanvas } from './common';
+import { copyWithFeedback, exportMenu, exportRepos, readExportMenu } from './common';
 import { applySiteGate, rememberSiteDraft, rememberSiteFile, renderSiteSection, restoreSiteFile, submitSiteForm, syncSitePreview } from './siteForm';
 
 const SYNC_PRESETS = [
@@ -40,6 +40,7 @@ export const mountSettings = (root: HTMLElement): (() => void) => {
     const activePreset = SYNC_PRESETS.find(([id]) => id === syncPreset) ?? SYNC_PRESETS[0];
 
     root.innerHTML = html`<div class="settings"><div class="settings-inner">
+      <h1 class="page-title">${t('nav.settings')}</h1>
       <section class="settings-section">
         <h2>${t('settings.appearance')}</h2>
         <div class="setting-list">
@@ -71,10 +72,10 @@ export const mountSettings = (root: HTMLElement): (() => void) => {
               </div>`
             : ''}
           ${topLangs.length
-            ? html`<div class="lang-dist"><span class="muted small">${t('settings.language_distribution')}</span><div class="chips">${topLangs.map(([lang, count]) => html`<a class="chip" href="#/data?language=${encodeURIComponent(lang)}">${icon('code')}${lang}<span class="chip-count tabular">${count}</span></a>`)}</div></div>`
+            ? html`<div class="lang-dist"><span class="muted small">${t('settings.language_distribution')}</span><div class="cluster-dist-legend">${topLangs.map(([lang, count]) => html`<a class="cluster-legend-item small muted" href="#/data?language=${encodeURIComponent(lang)}">${lang}<span class="dim tabular">${count}</span></a>`)}</div></div>`
             : ''}
           ${data
-            ? html`<div class="setting data-export-row"><div class="setting-text"><span class="setting-title">${t('settings.export_data')}</span><span class="muted small">${t('settings.export_data_desc')}</span></div><div class="setting-control data-export-actions"><button type="button" class="btn btn-outline btn-sm" data-act="export-csv">${icon('download')}${t('common.export_csv')}</button><button type="button" class="btn btn-outline btn-sm" data-act="export-md">${icon('fileText')}${t('common.export_md')}</button><button type="button" class="btn btn-outline btn-sm" data-act="export-canvas" title="${t('common.export_canvas')}">${icon('network')}${t('common.export_canvas_short')}</button><button type="button" class="btn btn-outline btn-sm" data-act="export-json">${icon('download')}${t('common.export_json')}</button></div></div>`
+            ? html`<div class="setting-list">${row(t('settings.export_data'), t('settings.export_data_desc'), exportMenu(['csv', 'md', 'canvas', 'json']))}</div>`
             : ''}
           ${data && data.total_repos > data.nodes.length ? html`<p class="muted small settings-note">${t('settings.missing_repos', { count: data.total_repos - data.nodes.length })}</p>` : ''}
         </div>
@@ -106,9 +107,8 @@ export const mountSettings = (root: HTMLElement): (() => void) => {
   render();
   const unsubscribe = store.subscribe(['data'], render);
   const offClick = onAction(root, 'click', {
-    theme: (btn, ev) => {
-      const { clientX: x, clientY: y } = ev as MouseEvent;
-      setTheme(btn.dataset.value as ThemePreference, x || y ? { x, y } : undefined);
+    theme: (btn) => {
+      setTheme(btn.dataset.value as ThemePreference);
       root.querySelectorAll('[data-act="theme"]').forEach((el) => el.setAttribute('aria-pressed', String(el === btn)));
     },
     lang: (btn) => {
@@ -129,10 +129,6 @@ export const mountSettings = (root: HTMLElement): (() => void) => {
       root.querySelectorAll('[data-act="sync-preset"]').forEach((el) => el.setAttribute('aria-pressed', String(el === btn)));
     },
     'copy-sync': (btn) => void copyWithFeedback(root.querySelector<HTMLElement>('[data-sync-cmd]')?.textContent?.trim() || 'pnpm sync', btn),
-    'export-csv': () => store.data && downloadFile(`mynebula-stars-${new Date().toISOString().slice(0, 10)}.csv`, reposToCsv(store.data.nodes, store.data.clusters), 'text/csv;charset=utf-8'),
-    'export-md': () => store.data && downloadFile(`mynebula-stars-${new Date().toISOString().slice(0, 10)}.md`, reposToMarkdown(store.data.nodes, store.data.clusters, site.name), 'text/markdown;charset=utf-8'),
-    'export-canvas': () => store.data && downloadFile(`mynebula-stars-${new Date().toISOString().slice(0, 10)}.canvas`, reposToObsidianCanvas(store.data.nodes, store.data.edges, store.data.clusters), 'application/json;charset=utf-8'),
-    'export-json': () => store.data && downloadFile(`mynebula-graph-${new Date().toISOString().slice(0, 10)}.json`, JSON.stringify(store.data, null, 2), 'application/json;charset=utf-8'),
     'show-token': (btn) => {
       const input = root.querySelector<HTMLInputElement>('#site-token');
       if (!input) return;
@@ -159,6 +155,10 @@ export const mountSettings = (root: HTMLElement): (() => void) => {
     syncSitePreview(form);
     if (e.target instanceof HTMLElement) e.target.removeAttribute('aria-invalid');
   };
+  const onExport = (e: Event) => {
+    const format = readExportMenu(e.target as HTMLElement);
+    if (format && store.data) exportRepos(format, store.data.nodes);
+  };
   const onKey = (e: KeyboardEvent) => {
     if ((e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') || e.altKey || e.metaKey || e.ctrlKey) return;
     const active = document.activeElement;
@@ -173,6 +173,7 @@ export const mountSettings = (root: HTMLElement): (() => void) => {
   root.addEventListener('submit', onSubmit);
   root.addEventListener('input', onInput);
   root.addEventListener('change', onInput);
+  root.addEventListener('change', onExport);
   root.addEventListener('keydown', onKey);
   return () => {
     unsubscribe();
@@ -180,6 +181,7 @@ export const mountSettings = (root: HTMLElement): (() => void) => {
     root.removeEventListener('submit', onSubmit);
     root.removeEventListener('input', onInput);
     root.removeEventListener('change', onInput);
+    root.removeEventListener('change', onExport);
     root.removeEventListener('keydown', onKey);
   };
 };

@@ -1,0 +1,367 @@
+[
+  {
+    "q": "怎么把 PDF 转成 markdown",
+    "split": "dev",
+    "required": true,
+    "expect": ["opendatalab/MinerU", "docling-project/docling", "magicyuan876/mineru-tianshu", "firecrawl/firecrawl"]
+  },
+  {
+    "q": "给 agent 加长期记忆",
+    "split": "dev",
+    "required": true,
+    "expect": ["mem0ai/mem0", "letta-ai/letta", "topoteretes/cognee", "MemoriLabs/Memori", "NevaMind-AI/memU", "vectorize-io/hindsight", "hellangleZ/Agent-MemoryForge", "volcengine/OpenViking", "Memento-Teams/Memento", "gastownhall/beads"]
+  },
+  {
+    "q": "语音转文字",
+    "split": "dev",
+    "required": true,
+    "expect": ["QuentinFuxa/WhisperLiveKit", "modelscope/FunASR", "jamiepine/voicebox"]
+  },
+  {
+    "q": "微调模型",
+    "split": "dev",
+    "required": true,
+    "expect": ["OptimalScale/LMFlow", "mst272/LLM-Dojo", "jingyaogong/minimind", "liguodongiot/llm-action", "bmaltais/kohya_ss", "NovaSearch-Team/RAG-Retrieval", "allenai/OLMo", "FlagOpen/FlagEmbedding", "alibaba/Pai-Megatron-Patch"]
+  },
+  {
+    "q": "run llm locally",
+    "split": "dev",
+    "required": true,
+    "expect": ["mudler/LocalAI", "Mintplex-Labs/anything-llm", "SillyTavern/SillyTavern", "khoj-ai/khoj", "xorbitsai/inference"]
+  },
+  {
+    "q": "抓取网页给大模型用",
+    "split": "dev",
+    "expect": ["firecrawl/firecrawl", "unclecode/crawl4ai"]
+  },
+  {
+    "q": "let ai control my browser",
+    "split": "dev",
+    "expect": ["browser-use/browser-use", "alibaba/page-agent", "reliefeai/browser-relay", "jackwener/OpenCLI", "bytedance/UI-TARS-desktop", "feder-cr/invisible_dots"]
+  },
+  {
+    "q": "有没有图数据库",
+    "split": "dev",
+    "expect": ["neo4j/neo4j", "vesoft-inc/nebula"]
+  },
+  {
+    "q": "knowledge graph rag",
+    "split": "dev",
+    "expect": ["microsoft/graphrag", "HKUDS/LightRAG", "OpenSPG/KAG", "HKUDS/RAG-Anything", "topoteretes/cognee"]
+  },
+  {
+    "q": "声音克隆",
+    "split": "dev",
+    "expect": ["fishaudio/fish-speech", "jamiepine/voicebox", "Huanshere/VideoLingo"]
+  },
+  {
+    "q": "量化交易机器人",
+    "split": "dev",
+    "expect": ["freqtrade/freqtrade", "myhhub/stock", "virattt/ai-hedge-fund", "georgezouq/awesome-ai-in-finance"]
+  },
+  {
+    "q": "评测大模型的工具",
+    "split": "dev",
+    "expect": ["open-compass/opencompass", "modelscope/evalscope", "EleutherAI/lm-evaluation-harness", "confident-ai/deepeval", "safety-research/bloom"]
+  },
+  {
+    "q": "reinforcement learning for agents",
+    "split": "dev",
+    "expect": ["microsoft/agent-lightning", "OpenPipe/ART", "Gen-Verse/Open-AgentRL", "verl-project/verl-recipe", "lupantech/AgentFlow", "THUDM/slime", "OpenRLHF/OpenRLHF"]
+  },
+  {
+    "q": "后台管理系统模板",
+    "split": "dev",
+    "expect": ["Daymychen/art-design-pro", "mizhexiaoxiao/vue-fastapi-admin", "Richard0403/FluxPanel", "fastapi-practices/fastapi-best-architecture", "fastapi/full-stack-fastapi-template"]
+  },
+  {
+    "q": "怎么优化提示词",
+    "split": "dev",
+    "expect": ["linshenkx/prompt-optimizer", "Eladlev/AutoPrompt", "mshumer/gpt-prompt-engineer", "stanfordnlp/dspy", "danielmiessler/Fabric"]
+  },
+  {
+    "q": "speed up llm inference",
+    "split": "dev",
+    "expect": ["LMCache/LMCache", "sgl-project/sglang", "huggingface/text-generation-inference", "vllm-project/production-stack", "harleyszhang/llm_note", "EleutherAI/lm-evaluation-harness"]
+  },
+  {
+    "q": "同时跑多个编码 agent",
+    "split": "dev",
+    "expect": ["ParadevAI/Paradev", "getpaseo/paseo", "zeronsh/zeron", "BloopAI/vibe-kanban", "multica-ai/multica", "OpenHands/OpenHands", "zhukunpenglinyutong/desktop-cc-gui"]
+  },
+  {
+    "q": "用 AI 做 PPT",
+    "split": "dev",
+    "expect": ["lewislulu/html-ppt-skill", "zarazhangrui/frontend-slides"]
+  },
+  {
+    "q": "公众号文章导出",
+    "split": "dev",
+    "expect": ["wechat-article/wechat-article-exporter"]
+  },
+  {
+    "q": "self-hosted bookmark manager",
+    "split": "dev",
+    "expect": ["karakeep-app/karakeep", "rbetree/menav"]
+  },
+  {
+    "q": "工作流自动化平台",
+    "split": "dev",
+    "expect": ["n8n-io/n8n", "kestra-io/kestra", "langflow-ai/langflow", "coze-dev/coze-studio", "coleam00/Archon", "whyour/qinglong", "dataelement/bisheng"]
+  },
+  {
+    "q": "开源的进销存或 ERP",
+    "split": "dev",
+    "expect": ["frappe/erpnext", "zhtyyx/ioe"]
+  },
+  {
+    "q": "evaluate llm output quality",
+    "split": "holdout",
+    "expect": ["confident-ai/deepeval", "langfuse/langfuse", "open-compass/opencompass", "modelscope/evalscope", "EleutherAI/lm-evaluation-harness", "mlflow/mlflow", "safety-research/bloom"]
+  },
+  {
+    "q": "自动翻译视频字幕",
+    "split": "holdout",
+    "expect": ["Huanshere/VideoLingo"]
+  },
+  {
+    "q": "用自然语言查数据库",
+    "split": "holdout",
+    "expect": ["dataease/SQLBot", "eosphoros-ai/DB-GPT", "traveler-leon/smart-customer-service-system"]
+  },
+  {
+    "q": "扫描件识别文字",
+    "split": "holdout",
+    "expect": ["ocrmypdf/OCRmyPDF", "datalab-to/surya", "opendatalab/MinerU", "Zipstack/unstract", "Stirling-Tools/Stirling-PDF"]
+  },
+  {
+    "q": "fix broken json from llm",
+    "split": "holdout",
+    "expect": ["mangiucugna/json_repair", "noamgat/lm-format-enforcer"]
+  },
+  {
+    "q": "自己搭一个网盘",
+    "split": "holdout",
+    "expect": ["OpenListTeam/OpenList"]
+  },
+  {
+    "q": "build an mcp server in python",
+    "split": "holdout",
+    "expect": ["PrefectHQ/fastmcp"]
+  },
+  {
+    "q": "保护隐私的搜索引擎",
+    "split": "holdout",
+    "expect": ["searxng/searxng"]
+  },
+  {
+    "q": "临时邮箱",
+    "split": "holdout",
+    "expect": ["idinging/freemail"]
+  },
+  {
+    "q": "save tokens when using claude code",
+    "split": "holdout",
+    "expect": ["rtk-ai/rtk"]
+  },
+  {
+    "q": "训练数据清洗",
+    "split": "holdout",
+    "expect": ["datajuicer/data-juicer", "esbatmop/MNBVC"]
+  },
+  {
+    "q": "dashboard for business intelligence",
+    "split": "holdout",
+    "expect": ["apache/superset", "dataease/SQLBot"]
+  },
+  {
+    "q": "让大模型只输出合法 JSON",
+    "split": "fresh",
+    "expect": ["noamgat/lm-format-enforcer", "mangiucugna/json_repair"]
+  },
+  {
+    "q": "手机识别不了的合同照片怎么提取内容",
+    "split": "fresh",
+    "expect": ["Zipstack/unstract", "opendatalab/MinerU", "datalab-to/surya", "ocrmypdf/OCRmyPDF", "docling-project/docling"]
+  },
+  {
+    "q": "deploy models on kubernetes",
+    "split": "fresh",
+    "expect": ["vllm-project/production-stack", "labring/sealos", "microsoft/agent-lightning"]
+  },
+  {
+    "q": "小红书数据采集",
+    "split": "fresh",
+    "expect": ["NanmiCoder/MediaCrawler", "white0dew/XiaohongshuSkills"]
+  },
+  {
+    "q": "open source alternative to firebase",
+    "split": "fresh",
+    "expect": ["supabase/supabase"]
+  },
+  {
+    "q": "自动剪辑短视频",
+    "split": "fresh",
+    "expect": ["GuanYixuan/pyJianYingDraft", "Huanshere/VideoLingo", "hypit-ai/hypit", "waooAI/waoowaoo"]
+  },
+  {
+    "q": "compare embeddings visually",
+    "split": "fresh",
+    "expect": ["apple/embedding-atlas"]
+  },
+  {
+    "q": "定时跑脚本",
+    "split": "fresh",
+    "expect": ["whyour/qinglong", "kestra-io/kestra"]
+  },
+  {
+    "q": "把 Notion 当博客",
+    "split": "fresh",
+    "expect": ["notionnext-org/NotionNext"]
+  },
+  {
+    "q": "monitor my llm app in production",
+    "split": "fresh",
+    "expect": ["langfuse/langfuse", "latitude-dev/latitude-llm", "mlflow/mlflow", "tensorzero/tensorzero", "agno-agi/agno"]
+  },
+  {
+    "q": "客服机器人",
+    "split": "fresh",
+    "expect": ["emcie-co/parlant", "traveler-leon/smart-customer-service-system", "zhimaAi/chatwiki"]
+  },
+  {
+    "q": "read text aloud with a cloned voice",
+    "split": "fresh",
+    "expect": ["fishaudio/fish-speech", "jamiepine/voicebox", "Huanshere/VideoLingo"]
+  },
+  {
+    "q": "中文分词库",
+    "split": "fresh",
+    "expect": ["liwenju0/cutword"]
+  },
+  {
+    "q": "写代码前先写规格文档",
+    "split": "fresh",
+    "expect": ["github/spec-kit", "codervisor/leanspec", "codestable/CodeStable", "coleam00/context-engineering-intro", "GanyuanRan/Aegis"]
+  },
+  {
+    "q": "github copilot alternative self hosted",
+    "split": "fresh",
+    "expect": ["TabbyML/tabby"]
+  },
+  {
+    "q": "电视盒子桌面",
+    "split": "fresh",
+    "expect": ["pengchujin/aerial-tv"]
+  },
+  {
+    "q": "deep research report generator",
+    "split": "fresh",
+    "expect": ["assafelovic/gpt-researcher", "bytedance/deer-flow", "zjunlp/OmniThink"]
+  },
+  {
+    "q": "Mac 上有什么好用的软件",
+    "split": "fresh",
+    "expect": ["jaywcjlove/awesome-mac"]
+  },
+  {
+    "q": "生成合成训练数据",
+    "split": "fresh2",
+    "expect": ["argilla-io/distilabel", "599yongyang/DatasetLoom", "Eladlev/AutoPrompt", "datajuicer/data-juicer"]
+  },
+  {
+    "q": "cache kv for faster llm serving",
+    "split": "fresh2",
+    "expect": ["LMCache/LMCache", "vllm-project/production-stack"]
+  },
+  {
+    "q": "给老人用的电视桌面",
+    "split": "fresh2",
+    "expect": ["pengchujin/aerial-tv"]
+  },
+  {
+    "q": "AI 炒股",
+    "split": "fresh2",
+    "expect": ["virattt/ai-hedge-fund", "myhhub/stock", "georgezouq/awesome-ai-in-finance", "lc2panda/alphastream", "freqtrade/freqtrade"]
+  },
+  {
+    "q": "sandbox for running ai generated code",
+    "split": "fresh2",
+    "expect": ["daytonaio/daytona", "poco-ai/poco-claw", "bytedance/deer-flow", "feder-cr/invisible_dots"]
+  },
+  {
+    "q": "合并拆分 PDF 文件",
+    "split": "fresh2",
+    "expect": ["Stirling-Tools/Stirling-PDF"]
+  },
+  {
+    "q": "chatgpt desktop client",
+    "split": "fresh2",
+    "expect": ["ChatGPTNextWeb/NextChat", "CherryHQ/cherry-studio"]
+  },
+  {
+    "q": "把视频里的话翻成另一种语言",
+    "split": "fresh2",
+    "expect": ["Huanshere/VideoLingo"]
+  },
+  {
+    "q": "auto code review tool",
+    "split": "fresh2",
+    "expect": ["alibaba/open-code-review"]
+  },
+  {
+    "q": "有哪些中文大模型",
+    "split": "fresh2",
+    "expect": ["AiHubCN/Awesome-Chinese-LLM", "lonePatient/awesome-pretrained-chinese-nlp-models"]
+  },
+  {
+    "q": "one api for openai claude gemini",
+    "split": "fresh2",
+    "expect": ["chinrain/Api-Conversion", "musistudio/claude-code-router", "tensorzero/tensorzero", "mudler/LocalAI", "xorbitsai/inference"]
+  },
+  {
+    "q": "热搜榜单接口",
+    "split": "fresh2",
+    "expect": ["imsyy/DailyHotApi"]
+  },
+  {
+    "q": "build web apps in pure python",
+    "split": "fresh2",
+    "expect": ["reflex-dev/reflex"]
+  },
+  {
+    "q": "记账和发票",
+    "split": "fresh2",
+    "expect": ["midday-ai/midday", "frappe/erpnext"]
+  },
+  {
+    "q": "train a small language model from scratch",
+    "split": "fresh2",
+    "expect": ["jingyaogong/minimind", "allenai/OLMo"]
+  },
+  {
+    "q": "手机卡 eSIM 管理",
+    "split": "fresh2",
+    "expect": ["MengMengCode/VoCat"]
+  },
+  {
+    "q": "MCP 服务器大全",
+    "split": "fresh2",
+    "expect": ["punkpeye/awesome-mcp-servers"]
+  },
+  {
+    "q": "像素画修正",
+    "split": "fresh2",
+    "expect": ["theamusing/perfectPixel"]
+  },
+  {
+    "q": "检测服务器性能",
+    "split": "fresh2",
+    "expect": ["gsvps/GSNode"]
+  },
+  {
+    "q": "extract structured data from documents",
+    "split": "fresh2",
+    "expect": ["Zipstack/unstract", "docling-project/docling", "opendatalab/MinerU", "ucbepic/docetl"]
+  }
+]

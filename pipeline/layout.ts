@@ -9,18 +9,8 @@
  */
 
 import { createHash } from 'node:crypto';
-import {
-  forceCollide,
-  forceLink,
-  forceManyBody,
-  forceSimulation,
-  forceX,
-  forceY,
-  type SimulationLinkDatum,
-  type SimulationNodeDatum,
-} from 'd3-force';
-
-import { LAYOUT_ALGO_VERSION, LAYOUT_PHYSICS, nodeRadius } from '../shared/graph-contract.ts';
+import { LAYOUT_ALGO_VERSION, nodeRadius } from '../shared/graph-contract.ts';
+import { createLayoutSimulation, type LayoutLink, type LayoutNode } from '../shared/layout-forces.ts';
 import type { Edge } from './graph.ts';
 
 export interface LayoutNodeInput {
@@ -29,20 +19,9 @@ export interface LayoutNodeInput {
   stargazers_count: number;
 }
 
-interface SimNode extends SimulationNodeDatum {
-  id: number;
-  cluster_id: number | null;
-  radius: number;
+interface SimNode extends LayoutNode {
   x: number;
   y: number;
-}
-
-interface SimLink extends SimulationLinkDatum<SimNode> {
-  source: SimNode;
-  target: SimNode;
-  sourceId: number;
-  targetId: number;
-  weight: number;
 }
 
 const hash01 = (n: number, salt: number): number => {
@@ -65,33 +44,6 @@ export const computeLayoutKey = (nodes: readonly LayoutNodeInput[], edges: reado
   return hash.digest('hex');
 };
 
-const clusterCohesion = (strength: number) => {
-  let nodes: SimNode[] = [];
-  const force = (alpha: number) => {
-    const sums = new Map<number, { x: number; y: number; n: number }>();
-    for (const node of nodes) {
-      if (node.cluster_id == null) continue;
-      const s = sums.get(node.cluster_id) ?? { x: 0, y: 0, n: 0 };
-      s.x += node.x;
-      s.y += node.y;
-      s.n += 1;
-      sums.set(node.cluster_id, s);
-    }
-    const k = alpha * strength;
-    for (const node of nodes) {
-      if (node.cluster_id == null) continue;
-      const c = sums.get(node.cluster_id);
-      if (!c || c.n < 2) continue;
-      node.vx = (node.vx ?? 0) + (c.x / c.n - node.x) * k;
-      node.vy = (node.vy ?? 0) + (c.y / c.n - node.y) * k;
-    }
-  };
-  force.initialize = (next: SimNode[]) => {
-    nodes = next;
-  };
-  return force;
-};
-
 const round1 = (v: number): number => Math.round(v * 10) / 10;
 
 /**
@@ -112,7 +64,6 @@ export const computeLayout = (
 
   // Precompute neighbor map & cluster centroids from previously known coordinates
   const adj = new Map<number, number[]>();
-  const degree = new Map<number, number>();
   for (const [s, t] of edges) {
     if (s === t) continue;
     let ls = adj.get(s);
@@ -121,8 +72,6 @@ export const computeLayout = (
     let lt = adj.get(t);
     if (!lt) adj.set(t, (lt = []));
     lt.push(s);
-    degree.set(s, (degree.get(s) ?? 0) + 1);
-    degree.set(t, (degree.get(t) ?? 0) + 1);
   }
 
   const clusterPrevSums = new Map<number, { x: number; y: number; n: number }>();
@@ -188,7 +137,7 @@ export const computeLayout = (
   });
 
   const byId = new Map(simNodes.map((n) => [n.id, n]));
-  const simLinks: SimLink[] = [];
+  const simLinks: LayoutLink<SimNode>[] = [];
   for (const [s, t, weight] of edges) {
     const src = byId.get(s);
     const tgt = byId.get(t);
@@ -197,44 +146,9 @@ export const computeLayout = (
   }
 
   const warmStart = reusedCount > 0 && reusedCount >= nodes.length * 0.7;
-  const ticks = warmStart ? 80 : 240;
+  const ticks = warmStart ? 80 : 300;
 
-  const sim = forceSimulation<SimNode, SimLink>(simNodes)
-    .alpha(warmStart ? 0.35 : 1)
-    .alphaDecay(LAYOUT_PHYSICS.alphaDecay)
-    .alphaTarget(0)
-    .velocityDecay(LAYOUT_PHYSICS.velocityDecay)
-    .force(
-      'link',
-      forceLink<SimNode, SimLink>(simLinks)
-        .distance(
-          (l) =>
-            LAYOUT_PHYSICS.linkDistanceBase +
-            (1 - l.weight) * LAYOUT_PHYSICS.linkDistanceSpan +
-            (l.source.radius + l.target.radius) * LAYOUT_PHYSICS.linkRadiusScale,
-        )
-        .strength(
-          (l) =>
-            (LAYOUT_PHYSICS.linkStrengthBase + l.weight * LAYOUT_PHYSICS.linkStrengthSpan) /
-            Math.min(degree.get(l.sourceId) ?? 1, degree.get(l.targetId) ?? 1),
-        ),
-    )
-    .force(
-      'charge',
-      forceManyBody<SimNode>()
-        .strength((n) => LAYOUT_PHYSICS.chargeBase + n.radius * LAYOUT_PHYSICS.chargeRadiusFactor)
-        .distanceMax(LAYOUT_PHYSICS.chargeMaxDistance),
-    )
-    .force(
-      'collide',
-      forceCollide<SimNode>((n) => n.radius + LAYOUT_PHYSICS.collidePadding)
-        .strength(LAYOUT_PHYSICS.collideStrength)
-        .iterations(LAYOUT_PHYSICS.collideIterations),
-    )
-    .force('cluster', clusterCohesion(LAYOUT_PHYSICS.clusterCohesion))
-    .force('x', forceX<SimNode>(0).strength(LAYOUT_PHYSICS.centerStrength))
-    .force('y', forceY<SimNode>(0).strength(LAYOUT_PHYSICS.centerStrength))
-    .stop();
+  const sim = createLayoutSimulation(simNodes, simLinks).alpha(warmStart ? 0.35 : 1);
 
   for (let i = 0; i < ticks; i += 1) sim.tick();
 

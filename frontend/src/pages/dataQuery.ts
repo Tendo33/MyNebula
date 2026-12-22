@@ -1,8 +1,9 @@
 import { readCsvParam, writeCsvParam } from '../graph/route';
-import { repoSearchMatcher } from '../search';
+import { isOperatorOnlyQuery } from '../search';
+import type { SearchHits } from '../searchIndex';
 import type { GraphNode } from '../types';
 
-export type SortField = 'name' | 'language' | 'stargazers_count' | 'starred_at' | 'cluster' | 'summary' | 'last_commit_time';
+export type SortField = 'relevance' | 'name' | 'language' | 'stargazers_count' | 'starred_at' | 'cluster' | 'summary' | 'last_commit_time';
 export interface SortConfig {
   field: SortField;
   direction: 'asc' | 'desc';
@@ -11,20 +12,33 @@ export interface SortConfig {
 export const DEFAULT_SORT: SortConfig = { field: 'starred_at', direction: 'desc' };
 export const DATA_PAGE_SIZES = [25, 50, 100] as const;
 
-const SORT_FIELDS = new Set<string>(['name', 'language', 'stargazers_count', 'starred_at', 'cluster', 'summary', 'last_commit_time']);
+const SORT_FIELDS = new Set<string>(['relevance', 'name', 'language', 'stargazers_count', 'starred_at', 'cluster', 'summary', 'last_commit_time']);
 const MONTH = /^\d{4}-\d{2}$/;
 
+/** Words rank by relevance; without them the newest stars come first. */
+export const defaultSort = (query: string): SortConfig =>
+  query.trim() && !isOperatorOnlyQuery(query) ? { field: 'relevance', direction: 'desc' } : DEFAULT_SORT;
+
+/** Keep a sort the user picked; follow the query while they have not picked one. */
+export const sortForQuery = (sort: SortConfig, before: string, after: string): SortConfig => {
+  const old = defaultSort(before);
+  const untouched = sort.field === 'relevance' || (sort.field === old.field && sort.direction === old.direction);
+  return untouched ? defaultSort(after) : sort;
+};
+
 export const readSort = (params: URLSearchParams): SortConfig => {
+  const fallback = defaultSort(params.get('q') ?? '');
   const raw = params.get('sort');
   const dir = params.get('dir');
   return {
-    field: raw && SORT_FIELDS.has(raw) ? (raw as SortField) : DEFAULT_SORT.field,
-    direction: dir === 'asc' || dir === 'desc' ? dir : DEFAULT_SORT.direction,
+    field: raw && SORT_FIELDS.has(raw) ? (raw as SortField) : fallback.field,
+    direction: dir === 'asc' || dir === 'desc' ? dir : raw ? DEFAULT_SORT.direction : fallback.direction,
   };
 };
 
 export const writeSort = (params: URLSearchParams, sort: SortConfig): void => {
-  if (sort.field === DEFAULT_SORT.field && sort.direction === DEFAULT_SORT.direction) return;
+  const fallback = defaultSort(params.get('q') ?? '');
+  if (sort.field === fallback.field && sort.direction === fallback.direction) return;
   params.set('sort', sort.field);
   params.set('dir', sort.direction);
 };
@@ -65,30 +79,30 @@ export interface DataQuery {
   topic: string | null;
 }
 
-export const filterRepos = (nodes: GraphNode[], q: DataQuery, searchText?: ReadonlyMap<number, string>): GraphNode[] => {
+export const filterRepos = (nodes: GraphNode[], q: DataQuery, hits?: ReadonlyMap<number, unknown>): GraphNode[] => {
   const topic = q.topic?.trim().toLowerCase();
-  const match = repoSearchMatcher(q.query);
+  const searching = q.query.trim() !== '';
   const lists = q.lists;
   return nodes.filter(
     (n) =>
       (!q.clusters.size || (n.cluster_id != null && q.clusters.has(n.cluster_id))) &&
       (!q.languages.size || (n.language != null && q.languages.has(n.language))) &&
       (!lists?.size || n.star_list_ids.some((id) => lists.has(id))) &&
-      match(n, searchText?.get(n.id)) &&
+      (!searching || hits?.has(n.id)) &&
       (!q.month || n.starred_at?.startsWith(q.month)) &&
       (!topic || (n.topics ?? []).some((v) => v.trim().toLowerCase() === topic)),
   );
 };
 
-export const clusterFacetCounts = (nodes: GraphNode[], q: DataQuery, searchText?: ReadonlyMap<number, string>): Map<number, number> => {
+export const clusterFacetCounts = (nodes: GraphNode[], q: DataQuery, hits?: ReadonlyMap<number, unknown>): Map<number, number> => {
   const counts = new Map<number, number>();
-  for (const n of filterRepos(nodes, { ...q, clusters: new Set() }, searchText)) {
+  for (const n of filterRepos(nodes, { ...q, clusters: new Set() }, hits)) {
     if (n.cluster_id != null) counts.set(n.cluster_id, (counts.get(n.cluster_id) ?? 0) + 1);
   }
   return counts;
 };
 
-const SORT_KEYS: Record<SortField, (n: GraphNode) => string | number | null | undefined> = {
+const SORT_KEYS: Record<Exclude<SortField, 'relevance'>, (n: GraphNode) => string | number | null | undefined> = {
   name: (n) => n.name.toLowerCase(),
   language: (n) => n.language?.toLowerCase() ?? null,
   stargazers_count: (n) => n.stargazers_count,
@@ -98,7 +112,11 @@ const SORT_KEYS: Record<SortField, (n: GraphNode) => string | number | null | un
   last_commit_time: (n) => n.last_commit_time,
 };
 
-export const sortRepos = (nodes: GraphNode[], sort: SortConfig): GraphNode[] => {
+export const sortRepos = (nodes: GraphNode[], sort: SortConfig, hits?: SearchHits): GraphNode[] => {
+  if (sort.field === 'relevance') {
+    const order = new Map([...(hits?.keys() ?? [])].map((id, i) => [id, i]));
+    return [...nodes].sort((a, b) => (order.get(a.id) ?? Infinity) - (order.get(b.id) ?? Infinity) || a.id - b.id);
+  }
   const key = SORT_KEYS[sort.field];
   const dir = sort.direction === 'asc' ? 1 : -1;
   return [...nodes].sort((a, b) => {

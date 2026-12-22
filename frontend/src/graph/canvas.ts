@@ -1,97 +1,110 @@
-import {
-  forceCollide,
-  forceLink,
-  forceManyBody,
-  forceSimulation,
-  forceX,
-  forceY,
-  type Simulation,
-  type SimulationLinkDatum,
-  type SimulationNodeDatum,
-} from 'd3-force';
+import type { Simulation } from 'd3-force';
 
-import { LAYOUT_PHYSICS } from '../../../shared/graph-contract';
+import { createLayoutSimulation, type LayoutLink, type LayoutNode } from '../../../shared/layout-forces';
 import { avatarUrl } from '../html';
+import { compactCount, stripInlineCode } from '../pages/common';
 import type { ClusterEdge, ClusterInfo, GraphEdge, GraphNode } from '../types';
+import { egoLayout, settleEgo, type EgoSize, type EgoSlot } from './ego';
+import { BoxGrid, labelBox, placeLabel, placeTheme, type Box, type LabelSide } from './labels';
 import { pathEdgeKey } from './path';
-import { SpatialGrid } from './spatial';
-import {
-  COLORS,
-  LINK_WIDTH,
-  UNFOCUSED_NODE_ALPHA,
-  buildOverviewLinks,
-  canvasTheme,
-  classifyLink,
-  convexHull,
-  focusClusterId,
-  hexAlpha,
-  nodeColor,
-  nodeDimmed,
-  nodeRadius,
-  showClusterHue,
-  showLabel,
-  type CanvasTheme,
-  type FocusContext,
-  type LinkContext,
-} from './style';
+import { buildOverviewLinks, canvasTheme, hexAlpha, nodeRadius, readableInk, type CanvasTheme } from './style';
 
-const sameIds = (a: ReadonlySet<number>, b: ReadonlySet<number>): boolean => a.size === b.size && [...a].every((id) => b.has(id));
 const FONT = "'Geist', system-ui, -apple-system, 'PingFang SC', 'Microsoft YaHei', sans-serif";
-const FIT_PADDING = 80;
-const FOCUS_ZOOM = 1.6;
+const META_FONT = `400 12px ${FONT}`;
+const NO_GROUP = '#8f8f8f';
 const MIN_ZOOM = 0.05;
-const MAX_ZOOM = 12;
-const AVATAR_PRELOAD_MS = 350;
-const FOLLOW_MS = 4200;
-const DRIFT_PX = 2;
-const IDLE_FRAME_MS = 33;
-const AVATAR_SPRITE = 80;
+const MAX_ZOOM = 6;
+/** From here a label also carries stars and language. */
+const DETAILS_FROM = 2.3;
+/** Up to here only a few well-known repositories per group are named; then more with every step closer. */
+const NAMES_FROM = 0.8;
+/** Further out than this the map is too tight for the second line of a topic name. */
+const SUBTITLE_FROM = 0.5;
+/** While the zoom is changing, labels are placed again at most this often. */
+const PLACE_MS = 80;
+/** Labels need placing again, at that pace; an empty key places them on the next frame. */
+const STALE = 'stale';
+/** From here a label also carries its summary. */
+const SUMMARY_FROM = 3.4;
+const EGO_ZOOM = 2.4;
+/** Side of the square the filter button takes up in the top left corner of the stage. */
+const CORNER = 48;
+const MOVE_MS = 420;
+const AVATAR_SPRITE = 96;
+const BADGE = 72;
+const TEXT_PAD = 3;
+/** Between an avatar and its name, as `labelBox` has it. */
+const LABEL_GAP = 5;
+/** Only for graphs saved without coordinates: stop laying out after this long. */
+const LAYOUT_BUDGET_MS = 1500;
 
-/** Exponential damping factor independent of monitor refresh rate (60Hz / 120Hz ProMotion). */
-const damp = (lambda: number, dt: number) => 1 - Math.exp(-lambda * Math.min(dt, 0.05));
-/** Apple-style snappy easeOutQuart for interruptible camera transitions. */
 const easeOutQuart = (t: number) => 1 - (1 - t) ** 4;
-const hash01 = (n: number, salt: number) => {
-  const x = Math.sin(n * 12.9898 + salt * 78.233) * 43758.5453;
-  return x - Math.floor(x);
+const damp = (lambda: number, dt: number) => 1 - Math.exp(-lambda * Math.min(dt, 0.05));
+const mix = (a: number, b: number, t: number) => a + (b - a) * t;
+const ramp = (v: number, from: number, to: number) => {
+  const t = Math.min(1, Math.max(0, (v - from) / (to - from)));
+  return t * t * (3 - 2 * t);
 };
+const sameIds = (a: ReadonlySet<number>, b: ReadonlySet<number>): boolean => a.size === b.size && [...a].every((id) => b.has(id));
+const EMPTY: ReadonlySet<number> = new Set();
 
-interface Box {
-  x0: number;
-  y0: number;
-  x1: number;
-  y1: number;
-}
-const overlaps = (a: Box, b: Box) => a.x0 < b.x1 && a.x1 > b.x0 && a.y0 < b.y1 && a.y1 > b.y0;
-
-export interface SimNode extends SimulationNodeDatum {
-  id: number;
+interface MapNode extends LayoutNode {
   name: string;
-  cluster_id: number | null;
   color: string;
-  radius: number;
   avatar: string | null;
-  phase: number;
-  freq: number;
+  meta: string;
+  summary: string;
+  stars: number;
+  /** Order among its group's repositories by stars. */
+  rank: number;
+  gap: number;
+  x: number;
+  y: number;
+  /** Position in the saved layout, before it is turned and spread to suit the stage. */
+  mapX: number;
+  mapY: number;
+  /** Where it is drawn: its map position, or its place around the selected repository. */
+  px: number;
+  py: number;
+  fromX: number;
+  fromY: number;
   fade: number;
-  scalePop: number;
-  drawX?: number;
-  drawY?: number;
+  /** 0 = dot, 1 = avatar; follows the zoom, or 1 around a selection. */
+  face: number;
+  labelAlpha: number;
+  label: NodeLabel | null;
 }
 
-interface SimLink extends SimulationLinkDatum<SimNode> {
-  source: SimNode;
-  target: SimNode;
-  sourceId: number;
-  targetId: number;
-  weight: number;
-  stroke?: { color: string; width: number };
+type MapLink = LayoutLink<MapNode>;
+
+interface NodeLabel {
+  side: LabelSide;
+  name: string;
+  lines: string[];
+  w: number;
+  h: number;
+  strong: boolean;
+}
+
+interface TextRow {
+  text: string;
+  font: string;
+  color: string;
+  y: number;
+}
+
+interface ThemeLabel {
+  id: number;
+  head: string;
+  sub: string;
+  size: number;
+  color: string;
+  box: Box;
 }
 
 export interface GraphView {
   visible: ReadonlySet<number>;
   selectedId: number | null;
-  neighbors: ReadonlySet<number>;
   pathNodes?: ReadonlySet<number>;
   pathEdges?: ReadonlySet<string>;
   showTrajectories: boolean;
@@ -105,99 +118,74 @@ interface Transform {
   y: number;
 }
 
-const clusterCohesion = (strength: number) => {
-  let nodes: SimNode[] = [];
-  const force = (alpha: number) => {
-    const sums = new Map<number, { x: number; y: number; n: number }>();
-    for (const node of nodes) {
-      if (node.cluster_id == null) continue;
-      const s = sums.get(node.cluster_id) ?? { x: 0, y: 0, n: 0 };
-      s.x += node.x!;
-      s.y += node.y!;
-      s.n += 1;
-      sums.set(node.cluster_id, s);
-    }
-    const k = alpha * strength;
-    for (const node of nodes) {
-      const s = node.cluster_id == null ? undefined : sums.get(node.cluster_id);
-      if (!s) continue;
-      node.vx! += (s.x / s.n - node.x!) * k;
-      node.vy! += (s.y / s.n - node.y!) * k;
-    }
-  };
-  force.initialize = (next: SimNode[]) => (nodes = next);
-  return force;
-};
-
 export class GraphCanvas {
   readonly canvas = document.createElement('canvas');
   private ctx = this.canvas.getContext('2d')!;
-  private nodes: SimNode[] = [];
-  private nodeById = new Map<number, SimNode>();
-  private links: SimLink[] = [];
-  private overview = new Set<SimLink>();
-  private clusterHighways: { a: number; b: number; weight: number; count: number }[] = [];
-  private filteredHighways: { visible: ReadonlySet<number>; items: { a: number; b: number; weight: number; count: number }[] } | null = null;
-  private clusterOf = new Map<number, number | null>();
+  private nodes: MapNode[] = [];
+  private nodeById = new Map<number, MapNode>();
+  private links: MapLink[] = [];
+  private linksOf = new Map<number, { id: number; weight: number }[]>();
+  private overview = new Set<MapLink>();
+  private bridges: { a: number; b: number; count: number }[] = [];
   private clusters = new Map<number, ClusterInfo>();
-  private sim: Simulation<SimNode, SimLink> | null = null;
-  private view: GraphView = { visible: new Set(), selectedId: null, neighbors: new Set(), showTrajectories: true, hqRendering: true, showClusterLabels: true };
-  private hoverId: number | null = null;
-  private externalNodeId: number | null = null;
-  private hoverClusterId: number | null = null;
-  private externalClusterId: number | null = null;
-  private lastZoomPct = -1;
-  private clusterPillBoxes: (Box & { id: number })[] = [];
-  private linkStylesReady = false;
-  private paintedLinks: SimLink[] = [];
-  private hullCache: { id: number; name: string; color: string; hull: { x: number; y: number }[]; cx: number; cy: number; count: number }[] | null = null;
-  private spatial = new SpatialGrid<SimNode>(80);
-  private spatialSeq = -1;
-  private spatialSettledBuilt = false;
-  private drawSeq = 0;
-  private textWidths = new Map<string, number>();
-  private settled = false;
-  private coasting = false;
-  private coastT0 = 0;
-  private paused = 0;
-  private hiddenAt = 0;
-  private paintNow = false;
-  private nodesAnimating = false;
-  private sprites = new Map<string, HTMLCanvasElement>();
+  private sim: Simulation<MapNode, MapLink> | null = null;
+  private view: GraphView = { visible: EMPTY, selectedId: null, showTrajectories: true, hqRendering: true, showClusterLabels: true };
+
   private transform: Transform = { k: 1, x: 0, y: 0 };
-  private animation: { from: Transform; to: Transform; start: number; duration: number } | null = null;
+  private camera: { from: Transform; to: Transform; start: number; duration: number } | null = null;
+  /** Node travel shares the camera's clock and easing, so both arrive together. */
+  private travel: { start: number; duration: number } | null = null;
+  private ego = new Map<number, EgoSlot>();
+  private beforeSelection: Transform | null = null;
+  private userInteracted = false;
+  private portrait: boolean | null = null;
+
+  private themes: ThemeLabel[] = [];
+  private labelled: ReadonlySet<MapNode> = new Set();
+  /** What the current placement was made for; empty = place again on the next frame. */
+  private labelKey = '';
+  private placedAt = 0;
+  private textWidths = new Map<string, number>();
+  private summaryLines = new Map<number, string[]>();
+  private idle = 0;
+  private textImages = new Map<string, HTMLCanvasElement>();
+
+  private hoverId: number | null = null;
+  private hoverClusterId: number | null = null;
+  private externalNodeId: number | null = null;
+  private externalClusterId: number | null = null;
+  private hoverLinks: ReadonlySet<number> = EMPTY;
+
+  private images = new Map<string, HTMLImageElement | 'loading' | 'error'>();
+  private sprites = new Map<string, HTMLCanvasElement>();
+  private badges = new Map<string, HTMLCanvasElement>();
+  private imageQueue: string[] = [];
+  private imageInFlight = 0;
+  /** Avatars still allowed to be cut out in this frame. */
+  private spriteBudget = 0;
+  private textBudget = 0;
+
   private width = 0;
   private height = 0;
-  private rightInset = 0;
   private left = 0;
-  private viewportWidth = 0;
+  private rightInset = 0;
   private dpr = 1;
   private frame = 0;
   private lastDraw = 0;
-  private startTimer = 0;
-  private followUntil = 0;
-  private bursting = false;
-  private pendingFocus: { id: number; duration: number } | null = null;
-  private pendingFitNodes: { ids: number[]; duration: number } | null = null;
-  private userInteracted = false;
-  private images = new Map<string, HTMLImageElement | 'loading' | 'error'>();
-  private imageQueue: string[] = [];
-  private imageInFlight = 0;
-  private imageDrawTimer = 0;
+  private lastZoomPct = -1;
   private destroyed = false;
   private pointers = new Map<number, { x: number; y: number }>();
   private gesture:
     | { kind: 'pan'; startX: number; startY: number; origin: Transform; moved: boolean }
-    | { kind: 'drag'; node: SimNode; moved: boolean }
+    | { kind: 'drag'; node: MapNode; startX: number; startY: number; moved: boolean }
     | { kind: 'pinch'; distance: number; origin: Transform; center: { x: number; y: number } }
     | null = null;
   private resizeObserver: ResizeObserver;
   private themeObserver: MutationObserver;
   private motionQuery = window.matchMedia('(prefers-reduced-motion: reduce)');
   private dprQuery: MediaQueryList | null = null;
-  private reduceMotion = this.motionQuery.matches;
-  private isDark = false;
-  private theme: CanvasTheme = canvasTheme(false);
+  private isDark = document.documentElement.classList.contains('dark');
+  private theme: CanvasTheme = canvasTheme(this.isDark);
   private host: HTMLElement;
   private callbacks: {
     onSelect: (id: number | null) => void;
@@ -218,13 +206,23 @@ export class GraphCanvas {
       const dark = document.documentElement.classList.contains('dark');
       if (dark === this.isDark) return;
       this.isDark = dark;
-      this.linkStylesReady = false;
+      this.theme = canvasTheme(dark);
       this.requestDraw();
     });
     this.themeObserver.observe(document.documentElement, { attributes: true, attributeFilter: ['class'] });
     this.motionQuery.addEventListener('change', this.onMotionChange);
     this.watchDpr();
     this.resize();
+    // Text measured before Geist arrives is a few pixels off; measure again once it is there.
+    void document.fonts?.ready.then(() => {
+      if (this.destroyed) return;
+      this.textWidths.clear();
+      this.textImages.clear();
+      this.summaryLines.clear();
+      this.measureAhead();
+      this.labelKey = '';
+      this.requestDraw();
+    });
     this.canvas.addEventListener('pointerdown', this.onPointerDown);
     this.canvas.addEventListener('pointermove', this.onPointerMove);
     this.canvas.addEventListener('pointerup', this.onPointerUp);
@@ -232,29 +230,23 @@ export class GraphCanvas {
     this.canvas.addEventListener('pointerleave', this.onPointerLeave);
     this.canvas.addEventListener('dblclick', this.onDoubleClick);
     this.canvas.addEventListener('wheel', this.onWheel, { passive: false });
-    document.addEventListener('visibilitychange', this.onVisibility);
   }
 
   destroy(): void {
     this.destroyed = true;
-    this.coasting = false;
     this.sim?.stop();
-    window.clearTimeout(this.startTimer);
-    window.clearTimeout(this.imageDrawTimer);
-    this.imageDrawTimer = 0;
     this.imageQueue = [];
-    this.spatial.clear();
-    this.spatialSeq = -1;
-    this.textWidths.clear();
     cancelAnimationFrame(this.frame);
-    this.frame = 0;
+    window.clearTimeout(this.idle);
     this.resizeObserver.disconnect();
     this.themeObserver.disconnect();
     this.motionQuery.removeEventListener('change', this.onMotionChange);
     this.dprQuery?.removeEventListener('change', this.onDprChange);
-    this.dprQuery = null;
-    document.removeEventListener('visibilitychange', this.onVisibility);
     this.canvas.remove();
+  }
+
+  private get reduceMotion(): boolean {
+    return this.motionQuery.matches;
   }
 
   private watchDpr(): void {
@@ -266,262 +258,250 @@ export class GraphCanvas {
   private onDprChange = () => {
     if (this.destroyed) return;
     this.watchDpr();
-    if ((window.devicePixelRatio || 1) !== this.dpr) this.resize();
+    this.resize();
   };
 
-  private onMotionChange = (e: MediaQueryListEvent) => {
-    this.reduceMotion = e.matches;
-    if (this.reduceMotion) {
-      window.clearTimeout(this.startTimer);
-      this.startTimer = 0;
-      this.coasting = false;
-      this.animation = null;
-      this.followUntil = 0;
-      this.bursting = false;
-      if (!this.settled && this.sim) {
-        this.sim.stop();
-        for (let i = 0; i < 300; i += 1) this.sim.tick();
-        this.settled = true;
-        this.hullCache = null;
-      }
-      if (this.pendingFitNodes) {
-        const { ids } = this.pendingFitNodes;
-        this.pendingFitNodes = null;
-        this.fitNodes(ids, 0);
-      } else if (this.pendingFocus) {
-        const { id } = this.pendingFocus;
-        this.pendingFocus = null;
-        this.focusNode(id, 0);
-      } else if (!this.userInteracted) {
-        this.fitTo(0, MAX_ZOOM, true);
-      }
-      this.requestDraw();
-    } else if (this.settled && this.nodes.length && !document.hidden) {
-      this.coastT0 = this.motionTime();
-      this.coasting = true;
-      this.requestDraw();
-    }
+  private onMotionChange = () => {
+    if (this.reduceMotion) this.finishMotion();
+    this.requestDraw();
   };
+
+  private finishMotion(): void {
+    if (this.camera) this.transform = this.camera.to;
+    this.camera = null;
+    if (this.travel) for (const n of this.nodes) [n.px, n.py] = this.home(n);
+    this.travel = null;
+  }
+
+  /* ---- data ------------------------------------------------------------- */
 
   setData(nodes: GraphNode[], edges: GraphEdge[], clusters: ClusterInfo[], clusterEdges?: readonly ClusterEdge[]): void {
     this.sim?.stop();
-    this.settled = this.coasting = this.nodesAnimating = false;
-    cancelAnimationFrame(this.frame);
-    this.frame = 0;
-    window.clearTimeout(this.startTimer);
-    window.clearTimeout(this.imageDrawTimer);
-    this.imageDrawTimer = 0;
-    this.imageQueue = [];
-    this.spatial.clear();
-    this.spatialSeq = -1;
-    this.spatialSettledBuilt = false;
-    this.filteredHighways = null;
+    this.sim = null;
+    this.camera = null;
+    this.travel = null;
+    this.ego = new Map();
+    this.beforeSelection = null;
+    this.userInteracted = false;
+    this.labelKey = '';
+    this.lastDraw = 0;
     this.clusters = new Map(clusters.map((c) => [c.id, c]));
-    const colorOf = new Map(clusters.map((c) => [c.id, c.color]));
+
     const wedge = new Map(clusters.map((c, i) => [c.id, (i / Math.max(clusters.length, 1)) * Math.PI * 2]));
-
-    let precomputedCount = 0;
-    for (const n of nodes) {
-      if (typeof n.x === 'number' && Number.isFinite(n.x) && typeof n.y === 'number' && Number.isFinite(n.y)) {
-        precomputedCount += 1;
-      }
-    }
-    const hasPrecomputedLayout = nodes.length > 0 && precomputedCount >= nodes.length * 0.8;
-
-    this.nodes = nodes.map((n) => {
-      const hasXY = typeof n.x === 'number' && Number.isFinite(n.x) && typeof n.y === 'number' && Number.isFinite(n.y);
-      const base = n.cluster_id != null ? wedge.get(n.cluster_id) : undefined;
-      const angle = (base ?? hash01(n.id, 1) * Math.PI * 2) + (hash01(n.id, 2) - 0.5) * 0.9;
-      const r = 4 + hash01(n.id, 3) * 26;
+    const located = (n: GraphNode) => Number.isFinite(n.x) && Number.isFinite(n.y);
+    const hasLayout = nodes.length > 0 && nodes.filter(located).length >= nodes.length * 0.8;
+    this.nodes = nodes.map((n, i) => {
+      // Without coordinates every group starts as its own wedge; the golden angle spreads it deterministically.
+      const angle = (n.cluster_id != null ? (wedge.get(n.cluster_id) ?? 0) : i * 2.4) + ((i * 0.618) % 1) * 0.5;
+      const reach = 160 + ((i * 0.382) % 1) * 120;
+      const x = located(n) ? n.x! : Math.cos(angle) * reach;
+      const y = located(n) ? n.y! : Math.sin(angle) * reach;
       return {
         id: n.id,
         name: n.name,
         cluster_id: n.cluster_id,
-        color: (n.cluster_id != null && colorOf.get(n.cluster_id)) || COLORS.NODE_DEFAULT,
+        color: (n.cluster_id != null && this.clusters.get(n.cluster_id)?.color) || NO_GROUP,
         radius: nodeRadius(n.stargazers_count),
+        stars: n.stargazers_count,
         avatar: avatarUrl(n.owner_avatar_url),
-        x: hasXY ? n.x! : Math.cos(angle) * r,
-        y: hasXY ? n.y! : Math.sin(angle) * r,
-        phase: hash01(n.id, 4) * Math.PI * 2,
-        freq: 0.35 + hash01(n.id, 5) * 0.35,
-        fade: 1,
-        scalePop: 1,
+        meta: [`★ ${compactCount(n.stargazers_count)}`, n.language].filter(Boolean).join(' · '),
+        summary: stripInlineCode(n.ai_summary || n.description || ''),
+        rank: 0,
+        gap: 0,
+        x, y, mapX: x, mapY: y, px: x, py: y, fromX: x, fromY: y,
+        fade: 1, face: 0, labelAlpha: 0, label: null,
       };
     });
     this.nodeById = new Map(this.nodes.map((n) => [n.id, n]));
-    this.clusterOf = new Map(this.nodes.map((n) => [n.id, n.cluster_id]));
-    this.links = edges
-      .filter(([s, t]) => this.nodeById.has(s) && this.nodeById.has(t))
-      .map(([s, t, weight]) => ({ source: this.nodeById.get(s)!, target: this.nodeById.get(t)!, sourceId: s, targetId: t, weight }));
-    this.overview = buildOverviewLinks(this.links);
-    if (clusterEdges && clusterEdges.length > 0) {
-      this.clusterHighways = clusterEdges.map(([a, b, weight, count]) => ({ a, b, weight, count }));
-    } else {
-      const hwMap = new Map<string, { a: number; b: number; weight: number; count: number }>();
-      for (const l of this.links) {
-        const ca = l.source.cluster_id;
-        const cb = l.target.cluster_id;
-        if (ca == null || cb == null || ca === cb) continue;
-        const lo = Math.min(ca, cb);
-        const hi = Math.max(ca, cb);
-        const k = `${lo}:${hi}`;
-        const prev = hwMap.get(k);
-        if (prev) {
-          prev.weight += l.weight;
-          prev.count += 1;
-        } else hwMap.set(k, { a: lo, b: hi, weight: l.weight, count: 1 });
+    const seen = new Map<number | null, number>();
+    for (const n of [...this.nodes].sort((a, b) => b.stars - a.stars || a.id - b.id)) {
+      n.rank = seen.get(n.cluster_id) ?? 0;
+      seen.set(n.cluster_id, n.rank + 1);
+    }
+
+    this.links = edges.flatMap(([s, t, weight]) => {
+      const source = this.nodeById.get(s);
+      const target = this.nodeById.get(t);
+      return source && target ? [{ source, target, sourceId: s, targetId: t, weight }] : [];
+    });
+    this.linksOf = new Map();
+    for (const { sourceId, targetId, weight } of this.links) {
+      for (const [from, to] of [[sourceId, targetId], [targetId, sourceId]]) {
+        const list = this.linksOf.get(from);
+        if (list) list.push({ id: to, weight });
+        else this.linksOf.set(from, [{ id: to, weight }]);
       }
-      this.clusterHighways = [...hwMap.values()].sort((x, y) => y.weight - x.weight).slice(0, 36);
     }
-    this.linkStylesReady = false;
-    this.hullCache = null;
-    this.userInteracted = false;
-    this.pendingFocus = null;
-    this.pendingFitNodes = null;
-    this.bursting = !hasPrecomputedLayout && !this.reduceMotion && this.nodes.length > 0;
-    this.transform = { k: 1, x: this.width / 2, y: this.height / 2 };
+    this.overview = buildOverviewLinks(this.links);
+    this.bridges = (clusterEdges?.length ? clusterEdges.map(([a, b, , count]) => ({ a, b, count })) : this.countBridges()).slice(0, 36);
 
-    if (hasPrecomputedLayout) {
-      // Genuine 0ms cold-start: defer d3-force creation until the user actually drags a node.
-      this.sim = null;
-      this.settled = true;
-      this.coastT0 = this.motionTime();
-      this.coasting = !this.reduceMotion && this.nodes.length > 0 && !document.hidden;
-      this.preloadAvatars();
-      this.fitTo(0, MAX_ZOOM, true);
-      this.requestDraw();
-      return;
+    if (!hasLayout && this.nodes.length) {
+      const sim = this.simulation();
+      const until = performance.now() + LAYOUT_BUDGET_MS;
+      for (let i = 0; i < 300 && performance.now() < until; i += 1) sim.tick();
+      sim.stop();
     }
-
-    this.sim = this.createSimulation();
-    if (this.reduceMotion || !this.nodes.length) {
-      this.sim.stop();
-      for (let i = 0; i < 300; i += 1) this.sim.tick();
-      this.settled = true;
-      this.fitTo(0);
-      this.requestDraw();
-      return;
-    }
-    this.sim.stop();
-    this.preloadAvatars();
-    this.fitTo(0, 0.6);
+    for (const n of this.nodes) [n.mapX, n.mapY] = [n.x, n.y];
+    this.measureGaps();
+    this.summaryLines.clear();
+    this.measureAhead();
+    this.portrait = null;
+    this.orient();
+    this.fit(0);
     this.requestDraw();
-    this.startTimer = window.setTimeout(() => {
-      this.followUntil = performance.now() + FOLLOW_MS;
-      this.sim?.alpha(1).restart();
-    }, AVATAR_PRELOAD_MS);
   }
 
-  private finishBurst(): void {
-    this.bursting = false;
-    this.followUntil = 0;
-    if (this.pendingFitNodes) {
-      const { ids, duration } = this.pendingFitNodes;
-      this.pendingFitNodes = null;
-      this.fitNodes(ids, duration || 380);
-    } else if (this.pendingFocus) {
-      const { id, duration } = this.pendingFocus;
-      this.pendingFocus = null;
-      this.focusNode(id, duration || 380);
-    } else {
-      this.fitTo(this.reduceMotion ? 0 : 380, MAX_ZOOM, true);
+  private countBridges(): { a: number; b: number; count: number }[] {
+    const found = new Map<string, { a: number; b: number; count: number }>();
+    for (const { source, target } of this.links) {
+      if (source.cluster_id == null || target.cluster_id == null || source.cluster_id === target.cluster_id) continue;
+      const [a, b] = [Math.min(source.cluster_id, target.cluster_id), Math.max(source.cluster_id, target.cluster_id)];
+      const entry = found.get(`${a}:${b}`);
+      if (entry) entry.count += 1;
+      else found.set(`${a}:${b}`, { a, b, count: 1 });
     }
+    return [...found.values()].sort((x, y) => y.count - x.count);
   }
 
-  private ensureSimulation(): Simulation<SimNode, SimLink> {
-    if (!this.sim) {
-      this.sim = this.createSimulation();
-      this.sim.stop();
+  /**
+   * The map is laid out wide. On a tall stage it turns a quarter, and in both cases the groups spread along
+   * the longer side to use the room; each group keeps its own shape.
+   */
+  private orient(): void {
+    if (!this.width || !this.nodes.length) return;
+    const portrait = this.height > this.width * 1.15;
+    if (portrait === this.portrait) return;
+    this.portrait = portrait;
+    const groups = new Map<number | string, { x: number; y: number; n: number }>();
+    let [x0, x1, y0, y1] = [Infinity, -Infinity, Infinity, -Infinity];
+    for (const n of this.nodes) {
+      [n.x, n.y] = portrait ? [n.mapY, n.mapX] : [n.mapX, n.mapY];
+      x0 = Math.min(x0, n.x);
+      x1 = Math.max(x1, n.x);
+      y0 = Math.min(y0, n.y);
+      y1 = Math.max(y1, n.y);
+      const key = n.cluster_id ?? `n${n.id}`;
+      const g = groups.get(key) ?? { x: 0, y: 0, n: 0 };
+      g.x += n.x;
+      g.y += n.y;
+      g.n += 1;
+      groups.set(key, g);
     }
+    const stage = this.stage();
+    const wanted = (stage.x1 - stage.x0) / (stage.y1 - stage.y0) / (Math.max(1, x1 - x0) / Math.max(1, y1 - y0));
+    const spreadX = portrait ? 0 : Math.min(0.25, Math.max(0, wanted - 1));
+    const spreadY = portrait ? Math.min(0.7, Math.max(0, 1 / wanted - 1)) : 0;
+    for (const n of this.nodes) {
+      const g = groups.get(n.cluster_id ?? `n${n.id}`)!;
+      n.x += (g.x / g.n) * spreadX;
+      n.y += (g.y / g.n) * spreadY;
+      if (!this.ego.size) [n.px, n.py] = [n.x, n.y];
+    }
+    this.labelKey = '';
+  }
+
+  private simulation(): Simulation<MapNode, MapLink> {
+    this.sim ??= createLayoutSimulation(this.nodes, this.links).on('tick', () => {
+      if (!this.travel) for (const n of this.nodes) [n.px, n.py] = this.home(n);
+      this.labelKey = STALE;
+      this.requestDraw();
+    }).on('end', () => {
+      this.measureGaps();
+      this.labelKey = '';
+      this.requestDraw();
+    });
     return this.sim;
   }
 
-  private createSimulation(): Simulation<SimNode, SimLink> {
-    const degree = new Map<number, number>();
-    for (const l of this.links) {
-      degree.set(l.sourceId, (degree.get(l.sourceId) ?? 0) + 1);
-      degree.set(l.targetId, (degree.get(l.targetId) ?? 0) + 1);
-    }
-    const sim = forceSimulation<SimNode, SimLink>(this.nodes)
-      .alphaDecay(LAYOUT_PHYSICS.alphaDecay)
-      .alphaTarget(0)
-      .velocityDecay(LAYOUT_PHYSICS.velocityDecay)
-      .force(
-        'link',
-        forceLink<SimNode, SimLink>(this.links)
-          .distance(
-            (l) =>
-              LAYOUT_PHYSICS.linkDistanceBase +
-              (1 - l.weight) * LAYOUT_PHYSICS.linkDistanceSpan +
-              (l.source.radius + l.target.radius) * LAYOUT_PHYSICS.linkRadiusScale,
-          )
-          .strength(
-            (l) =>
-              (LAYOUT_PHYSICS.linkStrengthBase + l.weight * LAYOUT_PHYSICS.linkStrengthSpan) /
-              Math.min(degree.get(l.sourceId) ?? 1, degree.get(l.targetId) ?? 1),
-          ),
-      )
-      .force(
-        'charge',
-        forceManyBody<SimNode>()
-          .strength((n) => LAYOUT_PHYSICS.chargeBase + n.radius * LAYOUT_PHYSICS.chargeRadiusFactor)
-          .distanceMax(LAYOUT_PHYSICS.chargeMaxDistance),
-      )
-      .force(
-        'collide',
-        forceCollide<SimNode>((n) => n.radius + LAYOUT_PHYSICS.collidePadding)
-          .strength(LAYOUT_PHYSICS.collideStrength)
-          .iterations(LAYOUT_PHYSICS.collideIterations),
-      )
-      .force('cluster', clusterCohesion(LAYOUT_PHYSICS.clusterCohesion))
-      .force('x', forceX<SimNode>(0).strength(LAYOUT_PHYSICS.centerStrength))
-      .force('y', forceY<SimNode>(0).strength(LAYOUT_PHYSICS.centerStrength));
-    sim.on('tick', () => {
-      if (sim.alpha() > 0.05 || performance.now() - this.lastDraw >= IDLE_FRAME_MS) this.requestDraw();
-    });
-    sim.on('end', () => {
-      for (const n of this.nodes) n.vx = n.vy = 0;
-      this.settled = true;
-      this.hullCache = null;
-      this.coastT0 = this.motionTime();
-      this.coasting = !this.reduceMotion && this.nodes.length > 0 && !document.hidden;
-      if (!this.userInteracted) this.finishBurst();
-      if (this.coasting) this.requestDraw();
-    });
-    return sim;
-  }
+  /* ---- view ------------------------------------------------------------- */
 
   setView(view: GraphView): void {
-    const emptyIds = new Set<number>();
-    const paint =
-      view.selectedId !== this.view.selectedId ||
-      view.showTrajectories !== this.view.showTrajectories ||
-      view.showClusterLabels !== this.view.showClusterLabels ||
-      !sameIds(view.visible, this.view.visible) ||
-      !sameIds(view.neighbors, this.view.neighbors) ||
-      !sameIds(view.pathNodes ?? emptyIds, this.view.pathNodes ?? emptyIds);
-    const hqChanged = view.hqRendering !== this.view.hqRendering;
-    if (!paint && !hqChanged) return;
+    const prev = this.view;
     this.view = view;
-    if (paint) {
-      this.linkStylesReady = false;
-      this.hullCache = null;
+    const selectionChanged = view.selectedId !== prev.selectedId;
+    const visibleChanged = !sameIds(view.visible, prev.visible);
+    const pathChanged = !sameIds(view.pathNodes ?? EMPTY, prev.pathNodes ?? EMPTY);
+    if (visibleChanged) this.beforeSelection = null;
+    if (selectionChanged || pathChanged || (visibleChanged && view.selectedId != null)) this.arrange(prev.selectedId == null);
+    this.labelKey = '';
+    this.requestDraw();
+  }
+
+  /** Spread the selected repository's neighbours over the stage, or send everything home. */
+  private arrange(fromMap: boolean): void {
+    const { selectedId, pathNodes, visible } = this.view;
+    const selected = selectedId == null || pathNodes?.size ? undefined : this.nodeById.get(selectedId);
+    this.measure();
+    const wasOpen = this.ego.size > 0;
+    if (!selected) {
+      this.ego = new Map();
+      this.startTravel();
+      if (selectedId == null && (wasOpen || this.beforeSelection)) {
+        const back = this.beforeSelection ?? this.fitTransform(this.visibleNodes());
+        this.beforeSelection = null;
+        if (back) this.moveCamera(back, MOVE_MS);
+      }
+      return;
     }
-    if (hqChanged && view.hqRendering) this.preloadAvatars();
+    if (fromMap && !this.beforeSelection) this.beforeSelection = this.camera?.to ?? this.transform;
+    const stage = this.stage();
+    this.ego = egoLayout({
+      selectedId: selected.id,
+      linksOf: (id) => (this.linksOf.get(id) ?? []).filter((l) => visible.has(l.id)),
+      positionOf: (id) => this.nodeById.get(id),
+      // Room for a label on both sides and below.
+      width: Math.max(120, stage.x1 - stage.x0 - (this.tight ? 96 : 210)),
+      height: Math.max(120, stage.y1 - stage.y0 - 88),
+    });
+    const cx = (stage.x0 + stage.x1) / 2;
+    const cy = (stage.y0 + stage.y1) / 2 - 12;
+    const sizeOf = (n: MapNode, strong: boolean): EgoSize => {
+      const radius = this.egoRadius(n);
+      const { w, h } = this.describe(n, EGO_ZOOM, strong, true);
+      return { half: Math.max(radius, w / 2), top: radius, bottom: radius + LABEL_GAP + h };
+    };
+    // Four more pixels for the ring around the selected avatar.
+    const own = sizeOf(selected, true);
+    settleEgo(
+      this.ego,
+      { half: Math.max(own.half, this.egoRadius(selected) + 4), top: own.top + 4, bottom: own.bottom },
+      (id) => sizeOf(this.nodeById.get(id)!, false),
+      { x0: stage.x0 - cx, y0: stage.y0 - cy, x1: stage.x1 - cx, y1: stage.y1 - cy },
+    );
+    // The slots are world positions that match this zoom level; panning and zooming then work as usual.
+    this.startTravel();
+    this.moveCamera({ k: EGO_ZOOM, x: cx - selected.x * EGO_ZOOM, y: cy - selected.y * EGO_ZOOM }, MOVE_MS);
+  }
+
+  private home(n: MapNode): [number, number] {
+    const slot = this.ego.get(n.id);
+    const centre = slot && this.view.selectedId != null ? this.nodeById.get(this.view.selectedId) : undefined;
+    return slot && centre ? [centre.x + slot.dx / EGO_ZOOM, centre.y + slot.dy / EGO_ZOOM] : [n.x, n.y];
+  }
+
+  private startTravel(): void {
+    for (const n of this.nodes) [n.fromX, n.fromY] = [n.px, n.py];
+    // A link that opens on a repository starts there; nothing travels before the first frame.
+    this.travel = { start: performance.now(), duration: this.reduceMotion || !this.lastDraw ? 0 : MOVE_MS };
     this.requestDraw();
   }
 
   setExternalClusterHover(clusterId: number | null): void {
     if (clusterId === this.externalClusterId) return;
     this.externalClusterId = clusterId;
-    this.linkStylesReady = false;
     this.requestDraw();
   }
 
   setExternalNodeHover(nodeId: number | null): void {
     if (nodeId === this.externalNodeId) return;
     this.externalNodeId = nodeId;
-    this.linkStylesReady = false;
+    this.syncHoverLinks();
+  }
+
+  private syncHoverLinks(): void {
+    const id = this.hoverId ?? this.externalNodeId;
+    this.hoverLinks = id == null ? EMPTY : new Set((this.linksOf.get(id) ?? []).map((l) => l.id));
+    this.labelKey = '';
     this.requestDraw();
   }
 
@@ -529,132 +509,85 @@ export class GraphCanvas {
     this.rightInset = Math.max(0, px);
   }
 
-  private stageCenterX(): number {
-    return Math.max(120, this.width - this.rightInset) / 2;
+  /** Bring the selection back to the middle, for example after a panel opened over the stage. */
+  recentre(): void {
+    this.arrange(false);
   }
 
-  focusNode(id: number, duration = 380, { deferDuringBurst = false } = {}): void {
-    if (deferDuringBurst && this.bursting && !this.userInteracted) {
-      this.pendingFocus = { id, duration };
-      return;
-    }
-    const node = this.nodeById.get(id);
-    this.measure();
-    if (!node || !this.width) return;
-    this.followUntil = 0;
-    this.bursting = false;
-    this.pendingFocus = null;
-    const p = this.place(node);
-    this.animateTo({ k: FOCUS_ZOOM, x: this.stageCenterX() - p.x * FOCUS_ZOOM, y: this.height / 2 - p.y * FOCUS_ZOOM }, this.reduceMotion ? 0 : duration);
+  /* ---- camera ----------------------------------------------------------- */
+
+  /** The part of the canvas no floating control covers. */
+  private stage(): Box {
+    const small = this.width < 520;
+    return { x0: small ? 12 : 28, y0: small ? 56 : 52, x1: Math.max(140, this.width - this.rightInset - (small ? 12 : 28)), y1: Math.max(140, this.height - (small ? 56 : 60)) };
   }
 
-  private fitNodesTransform(targets: SimNode[], onlyVisible = false): Transform | null {
+  private visibleNodes(): MapNode[] {
+    const { visible } = this.view;
+    const shown = visible.size && visible.size < this.nodes.length ? this.nodes.filter((n) => visible.has(n.id)) : this.nodes;
+    return shown.length ? shown : this.nodes;
+  }
+
+  private fitTransform(targets: readonly MapNode[], maxZoom = MAX_ZOOM): Transform | null {
     if (!targets.length || !this.width || !this.height) return null;
-    const usableW = Math.max(120, this.width - this.rightInset);
-    const pad = Math.max(24, Math.min(FIT_PADDING, Math.min(usableW, this.height) * 0.09));
-    let [minX, maxX, minY, maxY] = [Infinity, -Infinity, Infinity, -Infinity];
+    const stage = this.stage();
+    let [x0, x1, y0, y1] = [Infinity, -Infinity, Infinity, -Infinity];
     for (const n of targets) {
-      const p = this.place(n);
-      minX = Math.min(minX, p.x - n.radius);
-      maxX = Math.max(maxX, p.x + n.radius);
-      minY = Math.min(minY, p.y - n.radius);
-      maxY = Math.max(maxY, p.y + n.radius);
+      x0 = Math.min(x0, n.x);
+      x1 = Math.max(x1, n.x);
+      y0 = Math.min(y0, n.y);
+      y1 = Math.max(y1, n.y);
     }
-    const maxScale = onlyVisible && targets.length <= 4 ? Math.min(MAX_ZOOM, FOCUS_ZOOM) : MAX_ZOOM;
-    const k = Math.min(maxScale, Math.max(MIN_ZOOM, Math.min((usableW - pad * 2) / Math.max(maxX - minX, 1), (this.height - pad * 2) / Math.max(maxY - minY, 1))));
-    return { k, x: this.stageCenterX() - ((minX + maxX) / 2) * k, y: this.height / 2 - ((minY + maxY) / 2) * k };
+    // Names sit beside the outermost dots, group names above and below them.
+    const side = this.width < 520 ? 24 : 56;
+    const [w, h] = [Math.max(80, stage.x1 - stage.x0 - side * 2), Math.max(80, stage.y1 - stage.y0 - 72)];
+    const k = Math.min(maxZoom, targets.length < 40 ? 2.6 : MAX_ZOOM, Math.max(MIN_ZOOM, Math.min(w / Math.max(x1 - x0, 1), h / Math.max(y1 - y0, 1))));
+    return { k, x: (stage.x0 + stage.x1) / 2 - ((x0 + x1) / 2) * k, y: (stage.y0 + stage.y1) / 2 - ((y0 + y1) / 2) * k };
   }
 
-  private fitTransform(onlyVisible = false): Transform | null {
-    if (!this.nodes.length || !this.width || !this.height) return null;
-    const subset = onlyVisible && this.view.visible.size > 0 && this.view.visible.size < this.nodes.length ? this.nodes.filter((n) => this.view.visible.has(n.id)) : this.nodes;
-    return this.fitNodesTransform(subset.length ? subset : this.nodes, onlyVisible);
+  private fit(duration: number): void {
+    const target = this.fitTransform(this.visibleNodes());
+    if (target) this.moveCamera(target, duration);
   }
 
-  fitNodes(ids: readonly number[], duration = 380, { deferDuringBurst = false } = {}): void {
-    if (deferDuringBurst && this.bursting && !this.userInteracted) {
-      this.pendingFitNodes = { ids: [...ids], duration };
-      return;
-    }
+  fitNodes(ids: readonly number[], duration = MOVE_MS): void {
     this.measure();
-    const targets = ids.map((id) => this.nodeById.get(id)).filter((n): n is SimNode => Boolean(n));
-    const target = this.fitNodesTransform(targets, true);
+    const target = this.fitTransform(ids.flatMap((id) => this.nodeById.get(id) ?? []));
     if (!target) return;
-    this.takeOverViewport();
-    this.animateTo(target, this.reduceMotion ? 0 : duration);
-  }
-
-  /** Export the current canvas view as a theme-backed PNG image blob. */
-  async exportPng(): Promise<Blob | null> {
-    if (!this.canvas.width || !this.canvas.height) return null;
-    const out = document.createElement('canvas');
-    out.width = this.canvas.width;
-    out.height = this.canvas.height;
-    const g = out.getContext('2d');
-    if (!g) return null;
-    g.fillStyle = this.isDark ? '#0a0a0a' : '#fafafa';
-    g.fillRect(0, 0, out.width, out.height);
-    const step = Math.max(12, Math.round(24 * this.dpr));
-    g.fillStyle = this.isDark ? 'rgba(237, 237, 237, 0.075)' : 'rgba(23, 23, 23, 0.065)';
-    const dotSize = Math.max(1, Math.round(this.dpr));
-    for (let y = 0; y < out.height; y += step) {
-      for (let x = 0; x < out.width; x += step) g.fillRect(x, y, dotSize, dotSize);
-    }
-    try {
-      g.drawImage(this.canvas, 0, 0);
-      return await new Promise<Blob | null>((resolve) => out.toBlob((blob) => resolve(blob), 'image/png'));
-    } catch {
-      return null;
-    }
-  }
-
-  private fitTo(duration: number, maxZoom = MAX_ZOOM, onlyVisible = false): void {
-    const target = this.fitTransform(onlyVisible);
-    if (!target) return;
-    if (target.k > maxZoom) {
-      const ratio = maxZoom / target.k;
-      const cx = this.stageCenterX();
-      target.x = cx - (cx - target.x) * ratio;
-      target.y = this.height / 2 - (this.height / 2 - target.y) * ratio;
-      target.k = maxZoom;
-    }
-    this.animateTo(target, duration);
+    this.userInteracted = true;
+    this.moveCamera(target, duration);
   }
 
   fitVisible(duration = 320): void {
-    if (this.bursting) return;
     this.measure();
-    if (this.width && this.height) this.fitTo(this.reduceMotion ? 0 : duration, MAX_ZOOM, true);
+    this.userInteracted = false;
+    this.fit(duration);
   }
 
-  private zoomAt(cx: number, cy: number, factor: number, duration: number, origin = this.transform): void {
-    const k = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, origin.k * factor));
-    const ratio = k / origin.k;
-    this.animateTo({ k, x: cx - (cx - origin.x) * ratio, y: cy - (cy - origin.y) * ratio }, this.reduceMotion ? 0 : duration);
+  resetView(): void {
+    if (this.ego.size) this.arrange(false);
+    else this.fitVisible(280);
   }
 
   zoomBy(factor: number): void {
     this.measure();
-    if (!this.width || !this.height) return;
-    this.takeOverViewport();
-    this.zoomAt(this.stageCenterX(), this.height / 2, factor, 180);
+    if (!this.width) return;
+    this.userInteracted = true;
+    const stage = this.stage();
+    this.zoomAt((stage.x0 + stage.x1) / 2, (stage.y0 + stage.y1) / 2, factor, 180);
   }
 
-  resetView(): void {
-    this.measure();
-    if (!this.width || !this.height) return;
-    this.takeOverViewport();
-    this.fitTo(this.reduceMotion ? 0 : 280, MAX_ZOOM, true);
+  private zoomAt(cx: number, cy: number, factor: number, duration: number, origin = this.camera?.to ?? this.transform): void {
+    const k = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, origin.k * factor));
+    const ratio = k / origin.k;
+    this.moveCamera({ k, x: cx - (cx - origin.x) * ratio, y: cy - (cy - origin.y) * ratio }, duration);
   }
 
-  private animateTo(to: Transform, duration: number): void {
-    if (duration <= 0) {
-      this.animation = null;
+  private moveCamera(to: Transform, duration: number): void {
+    if (duration <= 0 || this.reduceMotion || !this.lastDraw) {
+      this.camera = null;
       this.transform = to;
-      this.requestDraw();
-      return;
-    }
-    this.animation = { from: { ...this.transform }, to, start: performance.now(), duration };
+    } else this.camera = { from: { ...this.transform }, to, start: performance.now(), duration };
     this.requestDraw();
   }
 
@@ -665,112 +598,777 @@ export class GraphCanvas {
   }
 
   private resize(): void {
-    const prev = { width: this.width, height: this.height, left: this.left, viewportWidth: this.viewportWidth };
+    const prev = { width: this.width, height: this.height, left: this.left, dpr: this.dpr };
     this.measure();
     this.left = this.host.getBoundingClientRect().left;
-    this.viewportWidth = window.innerWidth;
     this.dpr = window.devicePixelRatio || 1;
+    if (prev.width === this.width && prev.height === this.height && prev.dpr === this.dpr && this.canvas.style.width) return;
     this.canvas.width = Math.max(1, Math.round(this.width * this.dpr));
     this.canvas.height = Math.max(1, Math.round(this.height * this.dpr));
     this.canvas.style.width = `${this.width}px`;
     this.canvas.style.height = `${this.height}px`;
-    const dx = (this.width - prev.width) / 2;
-    const dy = (this.height - prev.height) / 2;
-    const centred = { ...this.transform, x: this.transform.x + dx, y: this.transform.y + dy };
-    if (this.animation && prev.width) {
-      this.animation.from.x += dx;
-      this.animation.from.y += dy;
-      this.animation.to.x += dx;
-      this.animation.to.y += dy;
-      this.transform = centred;
-      this.requestDraw();
-    } else if (prev.width && prev.viewportWidth === this.viewportWidth) {
-      this.transform = { ...this.transform, x: this.transform.x + prev.left - this.left };
-      this.animateTo(centred, this.reduceMotion ? 0 : 240);
-    } else {
-      this.transform = centred;
-      this.requestDraw();
+    this.labelKey = '';
+    if (!this.nodes.length) return;
+    this.orient();
+    // Keep the map still on screen while a side panel changes the stage, then settle into the new room.
+    const slide = prev.left - this.left;
+    this.transform = { ...this.transform, x: this.transform.x + slide };
+    if (this.view.selectedId != null && this.ego.size) this.arrange(false);
+    else if (!this.userInteracted) this.fit(prev.width ? 240 : 0);
+    else this.moveCamera({ ...this.transform, x: this.transform.x + (this.width - prev.width) / 2 - slide, y: this.transform.y + (this.height - prev.height) / 2 }, 240);
+    this.paint(performance.now());
+  }
+
+  /* ---- pointer ---------------------------------------------------------- */
+
+  private local(e: { clientX: number; clientY: number }): { sx: number; sy: number } {
+    const rect = this.canvas.getBoundingClientRect();
+    return { sx: e.clientX - rect.left, sy: e.clientY - rect.top };
+  }
+
+  /** Where a repository's avatar is on the page. */
+  avatarRect(id: number): DOMRect | null {
+    const n = this.nodeById.get(id);
+    if (!n) return null;
+    const { left, top } = this.canvas.getBoundingClientRect();
+    const { k, x, y } = this.transform;
+    const r = this.screenRadius(n);
+    return new DOMRect(left + n.px * k + x - r, top + n.py * k + y - r, r * 2, r * 2);
+  }
+
+  private hitNode(sx: number, sy: number): MapNode | null {
+    const { k, x, y } = this.transform;
+    let best: MapNode | null = null;
+    let bestDist = Infinity;
+    for (const n of this.nodes) {
+      if (n.fade < 0.3) continue;
+      const d = Math.hypot(n.px * k + x - sx, n.py * k + y - sy) - this.screenRadius(n);
+      if (d < 7 && d < bestDist) [best, bestDist] = [n, d];
     }
-  }
-
-  private onVisibility = () => {
-    if (!this.sim || this.reduceMotion) return;
-    if (document.hidden) {
-      this.hiddenAt = performance.now() / 1000;
-      this.sim.stop();
-      this.coasting = false;
-      cancelAnimationFrame(this.frame);
-      this.frame = 0;
-      return;
+    if (best) return best;
+    for (const n of this.nodes) {
+      if (!n.label || n.labelAlpha < 0.5) continue;
+      const b = labelBox(n.px * k + x, n.py * k + y, this.screenRadius(n), n.label.w, n.label.h, n.label.side);
+      if (sx >= b.x0 && sx <= b.x1 && sy >= b.y0 && sy <= b.y1) return n;
     }
-    if (this.hiddenAt) {
-      this.paused += performance.now() / 1000 - this.hiddenAt;
-      this.hiddenAt = 0;
-    }
-    if (this.settled) {
-      this.coasting = this.nodes.length > 0;
-      this.requestDraw();
-    } else this.sim.restart();
-  };
-
-  private preloadAvatars(): void {
-    if (!this.view.hqRendering) return;
-    // Load prominent (larger/higher-star) nodes first with bounded concurrency so large graphs never saturate network queues.
-    const ranked = [...this.nodes].sort((a, b) => b.radius - a.radius);
-    for (const n of ranked) if (n.avatar) this.enqueueImage(n.avatar);
-    this.pumpImageQueue();
-  }
-
-  private enqueueImage(url: string): void {
-    if (this.images.has(url)) return;
-    this.images.set(url, 'loading');
-    this.imageQueue.push(url);
-  }
-
-  private scheduleAvatarRedraw(): void {
-    if (this.destroyed || this.imageDrawTimer) return;
-    this.imageDrawTimer = window.setTimeout(() => {
-      this.imageDrawTimer = 0;
-      if (!this.destroyed) this.requestDraw();
-    }, 50);
-  }
-
-  private pumpImageQueue(): void {
-    if (this.destroyed) return;
-    const MAX_CONCURRENT = 12;
-    while (this.imageInFlight < MAX_CONCURRENT && this.imageQueue.length) {
-      const url = this.imageQueue.shift()!;
-      this.imageInFlight += 1;
-      const img = new Image();
-      img.crossOrigin = 'anonymous';
-      img.decoding = 'async';
-      const done = (ok: boolean) => {
-        this.imageInFlight = Math.max(0, this.imageInFlight - 1);
-        if (this.destroyed) return;
-        this.images.set(url, ok ? img : 'error');
-        if (ok) this.scheduleAvatarRedraw();
-        this.pumpImageQueue();
-      };
-      img.onload = () => done(true);
-      img.onerror = () => done(false);
-      img.src = url;
-    }
-  }
-
-  private image(url: string): HTMLImageElement | null {
-    const cached = this.images.get(url);
-    if (cached instanceof HTMLImageElement) return cached;
-    if (cached) return null;
-    this.enqueueImage(url);
-    this.pumpImageQueue();
     return null;
   }
 
-  private avatarSprite(url: string): HTMLCanvasElement | null {
-    const cached = this.sprites.get(url);
-    if (cached) return cached;
-    const img = this.image(url);
-    if (!img) return null;
+  private hitTheme(sx: number, sy: number): number | null {
+    if (this.view.selectedId != null) return null;
+    const x = sx - this.transform.x;
+    const y = sy - this.transform.y;
+    return this.themes.find(({ box: b }) => x >= b.x0 - 4 && x <= b.x1 + 4 && y >= b.y0 - 4 && y <= b.y1 + 4)?.id ?? null;
+  }
+
+  private onPointerDown = (e: PointerEvent) => {
+    this.canvas.setPointerCapture(e.pointerId);
+    this.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    this.camera = null;
+    if (this.pointers.size === 2) {
+      this.releaseNode();
+      const [a, b] = [...this.pointers.values()];
+      const { sx, sy } = this.local({ clientX: (a.x + b.x) / 2, clientY: (a.y + b.y) / 2 });
+      this.gesture = { kind: 'pinch', distance: Math.hypot(a.x - b.x, a.y - b.y), origin: { ...this.transform }, center: { x: sx, y: sy } };
+      return;
+    }
+    const { sx, sy } = this.local(e);
+    const node = this.hitNode(sx, sy);
+    this.gesture = node ? { kind: 'drag', node, startX: sx, startY: sy, moved: false } : { kind: 'pan', startX: sx, startY: sy, origin: { ...this.transform }, moved: false };
+    this.canvas.style.cursor = 'grabbing';
+  };
+
+  private onPointerMove = (e: PointerEvent) => {
+    if (this.pointers.has(e.pointerId)) this.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    const { sx, sy } = this.local(e);
+    const g = this.gesture;
+    if (g?.kind === 'pinch' && this.pointers.size === 2) {
+      const [a, b] = [...this.pointers.values()];
+      this.userInteracted = true;
+      this.zoomAt(g.center.x, g.center.y, Math.hypot(a.x - b.x, a.y - b.y) / Math.max(1, g.distance), 0, g.origin);
+    } else if (g?.kind === 'drag') {
+      if (!g.moved && Math.hypot(sx - g.startX, sy - g.startY) <= 3) return;
+      const x = (sx - this.transform.x) / this.transform.k;
+      const y = (sy - this.transform.y) / this.transform.k;
+      this.dragNode(g.node, x, y, !g.moved);
+      g.moved = true;
+    } else if (g?.kind === 'pan') {
+      if (!g.moved && Math.hypot(sx - g.startX, sy - g.startY) <= 3) return;
+      g.moved = this.userInteracted = true;
+      this.transform = { ...g.origin, x: g.origin.x + sx - g.startX, y: g.origin.y + sy - g.startY };
+      this.requestDraw();
+    } else if (e.pointerType === 'mouse') {
+      const node = this.hitNode(sx, sy);
+      this.setHover(node?.id ?? null, node ? null : this.hitTheme(sx, sy));
+    }
+  };
+
+  /** Around a selection a node only changes its own place; on the map its links pull the others along. */
+  private dragNode(node: MapNode, x: number, y: number, first: boolean): void {
+    const slot = this.ego.get(node.id);
+    const centre = this.view.selectedId == null ? undefined : this.nodeById.get(this.view.selectedId);
+    if (this.ego.size && centre) {
+      if (slot) {
+        slot.dx = (x - centre.x) * EGO_ZOOM;
+        slot.dy = (y - centre.y) * EGO_ZOOM;
+        if (!this.travel) [node.px, node.py] = [x, y];
+        this.labelKey = '';
+        this.requestDraw();
+      }
+      return;
+    }
+    if (this.reduceMotion) {
+      Object.assign(node, { x, y, px: x, py: y });
+      this.labelKey = '';
+      this.requestDraw();
+      return;
+    }
+    const sim = this.simulation();
+    if (first) sim.alphaTarget(0.12).restart();
+    node.fx = x;
+    node.fy = y;
+  }
+
+  /** Let go of the node being dragged, however the drag ends, so the simulation can come to rest. */
+  private releaseNode(): void {
+    if (this.gesture?.kind !== 'drag') return;
+    this.gesture.node.fx = this.gesture.node.fy = undefined;
+    if (this.gesture.moved) this.sim?.alphaTarget(0);
+  }
+
+  private onPointerUp = (e: PointerEvent) => {
+    this.pointers.delete(e.pointerId);
+    this.releaseNode();
+    const g = this.gesture;
+    this.gesture = null;
+    this.canvas.style.cursor = this.hoverId != null || this.hoverClusterId != null ? 'pointer' : 'grab';
+    if (e.type === 'pointercancel') return;
+    if (g?.kind === 'drag') {
+      if (!g.moved) this.callbacks.onSelect(g.node.id);
+    } else if (g?.kind === 'pan' && !g.moved) {
+      const { sx, sy } = this.local(e);
+      const cluster = this.hitTheme(sx, sy);
+      if (cluster != null) this.callbacks.onClusterClick?.(cluster);
+      else this.callbacks.onSelect(null);
+    }
+  };
+
+  private onPointerLeave = () => {
+    if (!this.gesture) this.setHover(null, null);
+  };
+
+  private onDoubleClick = (e: MouseEvent) => {
+    const { sx, sy } = this.local(e);
+    const node = this.hitNode(sx, sy);
+    if (node) this.callbacks.onNodeDoubleClick?.(node.id);
+    else this.resetView();
+  };
+
+  private onWheel = (e: WheelEvent) => {
+    e.preventDefault();
+    this.userInteracted = true;
+    const { sx, sy } = this.local(e);
+    this.zoomAt(sx, sy, Math.exp(-e.deltaY * (e.ctrlKey ? 0.008 : 0.002)), 0, this.transform);
+  };
+
+  private setHover(id: number | null, clusterId: number | null): void {
+    if (id === this.hoverId && clusterId === this.hoverClusterId) return;
+    const nodeChanged = id !== this.hoverId;
+    this.hoverId = id;
+    this.hoverClusterId = clusterId;
+    if (!this.gesture) this.canvas.style.cursor = id != null || clusterId != null ? 'pointer' : 'grab';
+    if (nodeChanged) {
+      this.callbacks.onHover(id);
+      this.syncHoverLinks();
+    } else this.requestDraw();
+  }
+
+  /* ---- drawing ---------------------------------------------------------- */
+
+  private requestDraw(): void {
+    if (!this.frame && !this.destroyed) this.frame = requestAnimationFrame(this.draw);
+  }
+
+  private draw = (now: number) => {
+    this.frame = 0;
+    this.paint(now);
+  };
+
+  private paint(now: number): void {
+    const dt = this.lastDraw ? Math.min(0.05, Math.max(0.001, (now - this.lastDraw) / 1000)) : 1 / 60;
+    this.lastDraw = now;
+    if (this.camera) {
+      const { from, to, start, duration } = this.camera;
+      const t = Math.min(1, Math.max(0, now - start) / duration);
+      const e = easeOutQuart(t);
+      this.transform = { k: mix(from.k, to.k, e), x: mix(from.x, to.x, e), y: mix(from.y, to.y, e) };
+      if (t >= 1) this.camera = null;
+    }
+    if (this.travel) {
+      const { start, duration } = this.travel;
+      const t = duration ? Math.min(1, Math.max(0, now - start) / duration) : 1;
+      const e = easeOutQuart(t);
+      for (const n of this.nodes) {
+        const [x, y] = this.home(n);
+        n.px = mix(n.fromX, x, e);
+        n.py = mix(n.fromY, y, e);
+      }
+      if (t >= 1) this.travel = null;
+    }
+
+    const { ctx, transform: tf } = this;
+    const zoomPct = Math.max(5, Math.round(tf.k * 100));
+    if (zoomPct !== this.lastZoomPct) {
+      this.lastZoomPct = zoomPct;
+      this.callbacks.onZoomChange?.(zoomPct);
+    }
+    const fading = this.updateNodes(dt);
+    const placing = this.placeLabels(tf.k, now);
+    const labelsFading = this.updateLabels(dt);
+
+    ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+    this.spriteBudget = 3;
+    this.textBudget = 3;
+    ctx.clearRect(0, 0, this.width, this.height);
+    if (this.view.showTrajectories) {
+      this.drawBridges();
+      this.drawLinks();
+    }
+    const { selectedId, pathNodes } = this.view;
+    const hover = this.hoverId ?? this.externalNodeId;
+    const front: MapNode[] = [];
+    for (const n of this.nodes) {
+      if (n.id === selectedId || n.id === hover || this.ego.has(n.id) || pathNodes?.has(n.id)) front.push(n);
+      else this.drawNode(n);
+    }
+    front.forEach((n) => this.drawNode(n));
+    this.drawThemes();
+    for (const n of this.nodes) if (n.label && n.labelAlpha > 0.02) this.drawLabel(n);
+    if (this.camera || this.travel || fading || labelsFading || placing) this.requestDraw();
+  }
+
+  private emphasis(n: MapNode): number {
+    const { selectedId, visible, pathNodes } = this.view;
+    const hover = this.hoverId ?? this.externalNodeId;
+    if (pathNodes?.size) return pathNodes.has(n.id) || n.id === hover || n.id === selectedId ? 1 : 0.12;
+    if (n.id === selectedId || n.id === hover) return 1;
+    if (!visible.has(n.id)) return 0.1;
+    if (selectedId != null) {
+      const slot = this.ego.get(n.id);
+      if (!slot) return 0;
+      if (hover != null && hover !== selectedId && !this.hoverLinks.has(n.id)) return 0.35;
+      return slot.hop === 1 ? 1 : 0.75;
+    }
+    if (hover != null) return this.hoverLinks.has(n.id) ? 1 : 0.22;
+    const cluster = this.hoverClusterId ?? this.externalClusterId;
+    return cluster == null || n.cluster_id === cluster ? 1 : 0.18;
+  }
+
+  private updateNodes(dt: number): boolean {
+    const step = this.reduceMotion ? 1 : damp(14, dt);
+    let moving = false;
+    for (const n of this.nodes) {
+      const fade = this.emphasis(n);
+      if (Math.abs(n.fade - fade) < 0.01) n.fade = fade;
+      else {
+        n.fade += (fade - n.fade) * step;
+        moving = true;
+      }
+      const placed = this.ego.has(n.id) || n.id === this.view.selectedId || Boolean(this.view.pathNodes?.has(n.id));
+      const face = this.view.selectedId != null && this.ego.size ? (placed ? 1 : 0) : placed || this.view.hqRendering ? 1 : 0;
+      if (Math.abs(n.face - face) < 0.02) n.face = face;
+      else {
+        n.face += (face - n.face) * step;
+        moving = true;
+        // Labels keep clear of avatars, so they are placed again as those grow.
+        this.labelKey = STALE;
+      }
+    }
+    return moving;
+  }
+
+  /** Half the way to the nearest neighbour: an avatar never grows past it, so none overlap. */
+  private measureGaps(): void {
+    for (const n of this.nodes) n.gap = Infinity;
+    for (let i = 0; i < this.nodes.length; i += 1) {
+      for (let j = i + 1; j < this.nodes.length; j += 1) {
+        const [a, b] = [this.nodes[i], this.nodes[j]];
+        const half = Math.hypot(a.x - b.x, a.y - b.y) / 2;
+        if (half < a.gap) a.gap = half;
+        if (half < b.gap) b.gap = half;
+      }
+    }
+  }
+
+  /** Little room for a selection: a phone, or the list and the details open next to the map. */
+  private get tight(): boolean {
+    const stage = this.stage();
+    return stage.x1 - stage.x0 < 480;
+  }
+
+  private egoRadius(n: MapNode): number {
+    const scale = this.tight ? 0.8 : 1;
+    if (n.id === this.view.selectedId) return 30 * scale;
+    return (11 + n.radius * 0.3) * (this.ego.get(n.id)?.hop === 1 ? 1.15 : 0.8) * scale;
+  }
+
+  private screenRadius(n: MapNode): number {
+    const { k } = this.transform;
+    const dot = (2 + n.radius * 0.3) * Math.min(1.7, Math.max(0.3, k) ** 0.6);
+    if (n.face <= 0) return dot;
+    const inEgo = this.ego.size > 0 && (n.id === this.view.selectedId || this.ego.has(n.id));
+    // Around a selection avatars shrink with the space between them when zooming out.
+    const face = inEgo
+      ? this.egoRadius(n) * Math.min(1, k / EGO_ZOOM)
+      : Math.min((11 + n.radius * 0.3) * Math.min(1.5, Math.max(k < 1 ? 0.6 + k * 0.4 : 1, k / 2.6)), n.gap * k * 0.86);
+    return mix(dot, face, n.face);
+  }
+
+  /* ---- labels ----------------------------------------------------------- */
+
+  private textWidth(font: string, text: string): number {
+    const key = `${font}|${text}`;
+    let width = this.textWidths.get(key);
+    if (width === undefined) {
+      if (this.textWidths.size > 30_000) this.textWidths.clear();
+      this.ctx.font = font;
+      width = this.ctx.measureText(text).width;
+      this.textWidths.set(key, width);
+    }
+    return width;
+  }
+
+  private truncate(font: string, text: string, max: number): string {
+    if (this.textWidth(font, text) <= max) return text;
+    let lo = 1;
+    let hi = text.length;
+    while (lo < hi) {
+      const mid = (lo + hi + 1) >> 1;
+      if (this.textWidth(font, `${text.slice(0, mid)}…`) <= max) lo = mid;
+      else hi = mid - 1;
+    }
+    return `${text.slice(0, lo).trimEnd()}…`;
+  }
+
+  /** Break at spaces, or between any two CJK characters. */
+  private wrap(font: string, text: string, max: number, count: number): string[] {
+    const words = text.match(/(?:[^\s\u2e80-\u9fff\uff00-\uffef]+|[\u2e80-\u9fff\uff00-\uffef])[，。、；：！？）」』》】”…,.;:!?)]*\s*/g) ?? [];
+    const lines: string[] = [];
+    let line = '';
+    let width = 0;
+    for (let i = 0; i < words.length; i += 1) {
+      // Added up word by word: the same words come back in every summary, a whole line never does.
+      const next = this.textWidth(font, words[i]);
+      if (!line || width + next <= max) {
+        line += words[i];
+        width += next;
+        continue;
+      }
+      if (lines.length === count - 1) return [...lines, this.truncate(font, line + words.slice(i).join('').slice(0, 80), max)];
+      lines.push(line.trimEnd());
+      line = words[i];
+      width = next;
+    }
+    return line ? [...lines, this.truncate(font, line.trimEnd(), max)] : lines;
+  }
+
+  private summaryOf(n: MapNode): string[] {
+    let lines = this.summaryLines.get(n.id);
+    if (!lines) this.summaryLines.set(n.id, (lines = this.wrap(META_FONT, n.summary, 210, 2)));
+    return lines;
+  }
+
+  /** Measures close-up labels a few at a time after loading, so the first zoom in does not measure them all in one frame. */
+  private measureAhead(): void {
+    window.clearTimeout(this.idle);
+    let i = 0;
+    const step = () => {
+      const until = performance.now() + 3;
+      while (i < this.nodes.length && performance.now() < until) this.describe(this.nodes[i++], SUMMARY_FROM, true, false);
+      if (i < this.nodes.length) this.idle = window.setTimeout(step, 30);
+    };
+    this.idle = window.setTimeout(step, 300);
+  }
+
+  private nameFont(n: { strong: boolean }): string {
+    return `${n.strong ? 600 : 500} ${n.strong ? 14 : 12}px ${FONT}`;
+  }
+
+  private describe(n: MapNode, k: number, strong: boolean, inEgo: boolean): Omit<NodeLabel, 'side'> {
+    const small = this.width < 520 || (inEgo && this.tight);
+    const nameFont = this.nameFont({ strong });
+    const name = this.truncate(nameFont, n.name, small ? 96 : strong ? 220 : 160);
+    const lines: string[] = [];
+    if (inEgo ? strong || (!small && this.ego.get(n.id)?.hop === 1) : k >= DETAILS_FROM) lines.push(this.truncate(META_FONT, n.meta, 200));
+    if (!inEgo && k >= SUMMARY_FROM && n.summary) lines.push(...this.summaryOf(n));
+    const w = Math.max(this.textWidth(nameFont, name), ...lines.map((l) => this.textWidth(META_FONT, l)));
+    return { name, lines, w, h: (strong ? 18 : 16) + lines.length * 16, strong };
+  }
+
+  /** Decides which labels are drawn; panning alone never moves one. Returns whether it still has to run again. */
+  private placeLabels(k: number, now: number): boolean {
+    const { selectedId, visible, pathNodes, showClusterLabels } = this.view;
+    const hover = this.hoverId ?? this.externalNodeId;
+    const { x, y } = this.transform;
+    // Close up most of the map is off screen; only the part around the stage needs labels, redone as it moves.
+    const near = k >= NAMES_FROM * 1.5;
+    const [cellX, cellY] = near ? [Math.round((x / this.width) * 2), Math.round((y / this.height) * 2)] : [0, 0];
+    const key = `${k.toFixed(3)}|${hover ?? ''}|${cellX},${cellY}`;
+    if (this.labelKey === key && !this.travel) return false;
+    if (this.labelKey && now - this.placedAt < PLACE_MS) return true;
+    this.labelKey = key;
+    this.placedAt = now;
+    const around = { x0: -x - this.width * 0.4, y0: -y - this.height * 0.4, x1: -x + this.width * 1.4, y1: -y + this.height * 1.4 };
+    const reachable = (n: MapNode) => !near || (n.px * k > around.x0 && n.px * k < around.x1 && n.py * k > around.y0 && n.py * k < around.y1);
+
+    const grid = new BoxGrid();
+    const onPath = Boolean(pathNodes?.size);
+    // Also without a single neighbour to show: everything but the selected one is faded out.
+    const inEgo = selectedId != null && !onPath;
+    const shown = (n: MapNode) => (onPath ? pathNodes!.has(n.id) || n.id === hover : inEgo ? this.ego.has(n.id) || n.id === selectedId : visible.has(n.id));
+    const dots = new Map<number, Box>();
+    for (const n of this.nodes) {
+      if (!shown(n) || !reachable(n)) continue;
+      const r = this.screenRadius(n);
+      const box = { x0: n.px * k - r, y0: n.py * k - r, x1: n.px * k + r, y1: n.py * k + r };
+      dots.set(n.id, box);
+      grid.add(box);
+    }
+    // Labels stay inside the stage unless the map was moved, where the edge cuts off nodes anyway.
+    const stage = this.stage();
+    const within = this.userInteracted && !inEgo ? null : { x0: stage.x0 - 8 - x, y0: stage.y0 - 40 - y, x1: stage.x1 + 8 - x, y1: stage.y1 + 12 - y };
+    // The button in the top left corner is the one control that reaches into that space.
+    if (within) grid.add({ x0: -x, y0: -y, x1: CORNER - x, y1: CORNER - y });
+
+    this.themes = [];
+    if (showClusterLabels && !inEgo && !onPath) this.placeThemes(k, grid, dots, within);
+
+    const compact = this.width < 520;
+    const quota = visible.size > 40 ? (compact ? 1 : 3) + Math.max(0, Math.round((k - NAMES_FROM) * 24)) : Infinity;
+    const priority = (n: MapNode) => (n.id === selectedId ? 1e9 : n.id === hover ? 1e8 : inEgo ? (this.ego.get(n.id)?.hop === 1 ? 1e6 : 0) + n.radius : -n.rank * 10 + n.radius);
+    const wanted = this.nodes.filter((n) => dots.has(n.id) || n.id === hover).sort((a, b) => priority(b) - priority(a));
+    const perCluster = new Map<number | null, number>();
+    const next = new Set<MapNode>();
+    for (const n of wanted) {
+      const primary = n.id === selectedId || n.id === hover;
+      const used = perCluster.get(n.cluster_id) ?? 0;
+      if (!primary && !inEgo && !onPath && used >= quota) continue;
+      let label = this.describe(n, k, primary || (!inEgo && k >= DETAILS_FROM), inEgo);
+      const order: readonly LabelSide[] = inEgo ? ['below', 'above', 'right', 'left'] : ['right', 'below', 'left', 'above'];
+      const place = () =>
+        placeLabel(
+          grid,
+          { x: n.px * k, y: n.py * k, r: this.screenRadius(n), w: label.w, h: label.h },
+          { previous: n.labelAlpha > 0.1 ? n.label?.side : undefined, own: dots.get(n.id), order, within },
+        );
+      let spot = place();
+      if (!spot && primary && label.lines.length) {
+        // No room for the full label: the name matters more than the facts under it.
+        label = { ...label, lines: [], h: label.h - label.lines.length * 16, w: this.textWidth(this.nameFont(label), label.name) };
+        spot = place();
+      }
+      // Nothing is drawn over an avatar: the hover card, the list row or the details panel gives the name instead.
+      if (!spot) continue;
+      n.label = { ...label, side: spot.side };
+      grid.add(spot.box);
+      next.add(n);
+      perCluster.set(n.cluster_id, used + 1);
+    }
+    this.labelled = next;
+    return false;
+  }
+
+  private placeThemes(k: number, grid: BoxGrid, dots: ReadonlyMap<number, Box>, within: Box | null): void {
+    const compact = this.width < 520;
+    const islands = new Map<number, { xs: number[]; ys: number[] }>();
+    for (const n of this.nodes) {
+      if (n.cluster_id == null || !dots.has(n.id)) continue;
+      const island = islands.get(n.cluster_id) ?? { xs: [], ys: [] };
+      island.xs.push(n.px * k);
+      island.ys.push(n.py * k);
+      islands.set(n.cluster_id, island);
+    }
+    const span = (v: number[]) => {
+      // A stray member should not drag the name away from its group.
+      v.sort((a, b) => a - b);
+      const cut = Math.floor(v.length * 0.04);
+      return [v[cut] - 6, v[v.length - 1 - cut] + 6];
+    };
+    const sorted = [...islands]
+      .filter(([id, i]) => i.xs.length > 1 && this.clusters.get(id)?.name)
+      .sort((a, b) => b[1].xs.length - a[1].xs.length)
+      .map(([id, { xs, ys }]) => {
+        const [x0, x1] = span(xs);
+        const [y0, y1] = span(ys);
+        return { id, count: xs.length, island: { x0, y0, x1, y1 } };
+      });
+    for (const { id, count, island } of sorted) {
+      const cluster = this.clusters.get(id)!;
+      const [head, ...rest] = cluster.name.split(' / ');
+      const full = (compact ? 13 : 16) + (count > sorted[0].count * 0.55 ? (compact ? 2 : 4) : 0);
+      const second = rest.length && !compact && k >= SUBTITLE_FROM ? this.truncate(META_FONT, rest.join(' / '), 220) : '';
+      const others = sorted.flatMap((o) => (o.id === id ? [] : [o.island]));
+      // Where the full name covers an avatar, a shorter one may fit. If not, zooming in brings the name back.
+      for (const [size, sub] of [[full, second], [full, ''], [13, '']] as const) {
+        const font = `600 ${size}px ${FONT}`;
+        const text = this.truncate(font, head, compact ? 170 : 240);
+        const w = Math.max(this.textWidth(font, text), sub ? this.textWidth(META_FONT, sub) : 0);
+        const box = placeTheme(grid, island, w, Math.round(size * 1.25) + (sub ? 16 : 0), others, within);
+        if (!box) continue;
+        grid.add({ x0: box.x0 - 6, y0: box.y0 - 4, x1: box.x1 + 6, y1: box.y1 + 4 });
+        this.themes.push({ id, head: text, sub, size, color: cluster.color, box });
+        break;
+      }
+    }
+  }
+
+  private updateLabels(dt: number): boolean {
+    const step = this.reduceMotion ? 1 : damp(16, dt);
+    let moving = false;
+    for (const n of this.nodes) {
+      if (!n.label) continue;
+      const target = this.labelled.has(n) ? 1 : 0;
+      if (Math.abs(n.labelAlpha - target) < 0.02) n.labelAlpha = target;
+      else {
+        n.labelAlpha += (target - n.labelAlpha) * step;
+        moving = true;
+      }
+      if (!n.labelAlpha) n.label = null;
+    }
+    return moving;
+  }
+
+  /**
+   * A label drawn once and then reused as an image: outlined text on every frame is what makes zooming stutter.
+   * A step closer can bring dozens of new ones, so only a few lines are drawn per frame.
+   * The rim in the canvas colour keeps a link behind the label from cutting through its letters.
+   */
+  private textImage(rows: readonly TextRow[], w: number, h: number, align: CanvasTextAlign, canWait: boolean): HTMLCanvasElement | null {
+    const key = `${this.isDark ? 'd' : 'l'}${this.dpr}|${align}|${rows.map((row) => `${row.font}|${row.color}|${row.text}`).join('|')}`;
+    const known = this.textImages.get(key);
+    if (known) return known;
+    if (canWait && this.textBudget <= 0) {
+      this.requestDraw();
+      return null;
+    }
+    this.textBudget -= rows.length;
+    if (this.textImages.size > 900) this.textImages.clear();
+    const image = document.createElement('canvas');
+    image.width = Math.ceil((w + TEXT_PAD * 2) * this.dpr);
+    image.height = Math.ceil((h + TEXT_PAD * 2) * this.dpr);
+    const g = image.getContext('2d');
+    if (g) {
+      g.scale(this.dpr, this.dpr);
+      g.textAlign = align;
+      g.lineJoin = 'round';
+      g.lineWidth = 3.5;
+      g.strokeStyle = this.theme.canvas;
+      const x = TEXT_PAD + (align === 'left' ? 0 : align === 'right' ? w : w / 2);
+      for (const row of rows) {
+        g.font = row.font;
+        g.strokeText(row.text, x, TEXT_PAD + row.y);
+      }
+      for (const row of rows) {
+        g.font = row.font;
+        g.fillStyle = row.color;
+        g.fillText(row.text, x, TEXT_PAD + row.y);
+      }
+    }
+    this.textImages.set(key, image);
+    return image;
+  }
+
+  private stamp(image: HTMLCanvasElement, x: number, y: number): void {
+    const snap = (v: number) => Math.round((v - TEXT_PAD) * this.dpr) / this.dpr;
+    this.ctx.drawImage(image, snap(x), snap(y), image.width / this.dpr, image.height / this.dpr);
+  }
+
+  private drawLabel(n: MapNode): void {
+    const label = n.label!;
+    const { k, x, y } = this.transform;
+    const box = labelBox(n.px * k + x, n.py * k + y, this.screenRadius(n), label.w, label.h, label.side);
+    if (box.x1 < 0 || box.x0 > this.width || box.y1 < 0 || box.y0 > this.height) return;
+    const top = label.strong ? 18 : 16;
+    const rows: TextRow[] = [
+      { text: label.name, font: this.nameFont(label), color: this.theme.labelText, y: top - 4.5 },
+      ...label.lines.map((text, i) => ({ text, font: META_FONT, color: this.theme.labelMuted, y: top + i * 16 + 12 })),
+    ];
+    const align = label.side === 'left' ? 'right' : label.side === 'right' ? 'left' : 'center';
+    const image = this.textImage(rows, label.w, label.h, align, n.id !== this.hoverId && n.id !== this.view.selectedId);
+    if (!image) return;
+    this.ctx.globalAlpha = n.labelAlpha * (n.id === this.hoverId ? 1 : n.fade);
+    this.stamp(image, box.x0, box.y0);
+    this.ctx.globalAlpha = 1;
+  }
+
+  private drawThemes(): void {
+    const { x, y } = this.transform;
+    const hover = this.hoverId ?? this.externalNodeId;
+    const focus = hover != null ? (this.nodeById.get(hover)?.cluster_id ?? null) : (this.hoverClusterId ?? this.externalClusterId);
+    for (const t of this.themes) {
+      const { x0, y0, x1, y1 } = t.box;
+      if (y0 + y > this.height || y1 + y < 0 || x0 + x > this.width || x1 + x < 0) continue;
+      const rows: TextRow[] = [{ text: t.head, font: `600 ${t.size}px ${FONT}`, color: readableInk(t.color, this.isDark), y: t.size }];
+      if (t.sub) rows.push({ text: t.sub, font: META_FONT, color: this.theme.labelMuted, y: Math.round(t.size * 1.25) + 11 });
+      this.ctx.globalAlpha = focus == null || focus === t.id ? 1 : 0.25;
+      this.stamp(this.textImage(rows, x1 - x0, y1 - y0, 'center', false)!, x0 + x, y0 + y);
+    }
+    this.ctx.globalAlpha = 1;
+  }
+
+  /* ---- links and nodes --------------------------------------------------- */
+
+  private drawBridges(): void {
+    const focus = this.hoverClusterId ?? this.externalClusterId;
+    if (focus == null || this.view.selectedId != null || this.view.pathNodes?.size) return;
+    const { ctx } = this;
+    const { x, y } = this.transform;
+    const at = new Map(this.themes.map((t) => [t.id, { x: (t.box.x0 + t.box.x1) / 2 + x, y: (t.box.y0 + t.box.y1) / 2 + y }]));
+    ctx.strokeStyle = hexAlpha(this.clusters.get(focus)?.color ?? '', 0.35);
+    for (const b of this.bridges) {
+      if (b.a !== focus && b.b !== focus) continue;
+      const from = at.get(b.a);
+      const to = at.get(b.b);
+      if (!from || !to) continue;
+      ctx.lineWidth = Math.min(4, 0.75 + Math.log2(b.count + 1) * 0.5);
+      ctx.beginPath();
+      ctx.moveTo(from.x, from.y);
+      ctx.quadraticCurveTo((from.x + to.x) / 2 - (to.y - from.y) * 0.12, (from.y + to.y) / 2 + (to.x - from.x) * 0.12, to.x, to.y);
+      ctx.stroke();
+    }
+  }
+
+  private linkStyle(l: MapLink): { color: string; width: number } | null {
+    const { selectedId, pathNodes, pathEdges, visible } = this.view;
+    const [s, t] = [l.sourceId, l.targetId];
+    if (pathNodes?.size) return pathEdges?.has(pathEdgeKey(s, t)) ? { color: this.theme.linkActive, width: 2 } : null;
+    const hover = this.hoverId ?? this.externalNodeId;
+    if (selectedId != null) {
+      if (hover != null && hover !== selectedId && (s === hover || t === hover)) return { color: this.theme.linkActive, width: 1.5 };
+      if (s === selectedId || t === selectedId) return this.ego.has(s === selectedId ? t : s) ? { color: this.theme.linkStrong, width: 0.75 + l.weight * 1.75 } : null;
+      const [a, b] = [this.ego.get(s), this.ego.get(t)];
+      return (a?.hop === 2 && a.via === t) || (b?.hop === 2 && b.via === s) ? { color: this.theme.linkDefault, width: 1 } : null;
+    }
+    if (hover != null && (s === hover || t === hover)) return visible.has(s) && visible.has(t) ? { color: this.theme.linkActive, width: 1.5 } : null;
+    if (!visible.has(s) || !visible.has(t) || !this.overview.has(l)) return null;
+    const same = l.source.cluster_id != null && l.source.cluster_id === l.target.cluster_id;
+    // From afar links are texture inside a group; the ones between groups appear once there is room to follow them.
+    const near = ramp(this.transform.k, 0.9, 1.5);
+    if (!same && near < 0.05) return null;
+    return { color: same ? hexAlpha(l.source.color, mix(0.2, 0.34, near)) : this.theme.linkDim, width: 1 };
+  }
+
+  private drawLinks(): void {
+    const { ctx } = this;
+    const { k, x, y } = this.transform;
+    const batches = new Map<string, { color: string; width: number; alpha: number; lines: number[] }>();
+    for (const l of this.links) {
+      const style = this.linkStyle(l);
+      if (!style) continue;
+      const x1 = l.source.px * k + x;
+      const y1 = l.source.py * k + y;
+      const x2 = l.target.px * k + x;
+      const y2 = l.target.py * k + y;
+      if (Math.max(x1, x2) < 0 || Math.min(x1, x2) > this.width || Math.max(y1, y2) < 0 || Math.min(y1, y2) > this.height) continue;
+      const alpha = Math.round(Math.min(l.source.fade, l.target.fade) * 10) / 10;
+      if (!alpha) continue;
+      const width = Math.round(style.width * 4) / 4;
+      const key = `${style.color}|${width}|${alpha}`;
+      let batch = batches.get(key);
+      if (!batch) batches.set(key, (batch = { color: style.color, width, alpha, lines: [] }));
+      batch.lines.push(x1, y1, x2, y2);
+    }
+    for (const { color, width, alpha, lines } of [...batches.values()].sort((a, b) => a.width - b.width)) {
+      ctx.strokeStyle = color;
+      ctx.lineWidth = width;
+      ctx.globalAlpha = alpha;
+      ctx.beginPath();
+      for (let i = 0; i < lines.length; i += 4) {
+        ctx.moveTo(lines[i], lines[i + 1]);
+        ctx.lineTo(lines[i + 2], lines[i + 3]);
+      }
+      ctx.stroke();
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  private drawNode(n: MapNode): void {
+    const { ctx } = this;
+    const { k, x, y } = this.transform;
+    const { selectedId, visible } = this.view;
+    const r = this.screenRadius(n);
+    const cx = n.px * k + x;
+    const cy = n.py * k + y;
+    if (cx + r < 0 || cx - r > this.width || cy + r < 0 || cy - r > this.height) return;
+    const active = n.id === selectedId || n.id === (this.hoverId ?? this.externalNodeId);
+    const color = visible.has(n.id) || active ? n.color : this.theme.ghostNode;
+    ctx.globalAlpha = n.fade;
+    const circle = (radius: number) => {
+      ctx.beginPath();
+      ctx.arc(cx, cy, radius, 0, Math.PI * 2);
+    };
+    if (n.face < 1) {
+      circle(r);
+      ctx.fillStyle = color;
+      ctx.fill();
+    }
+    const badge = n.face > 0 && !active && !this.ego.has(n.id) && this.view.hqRendering && n.avatar ? this.badge(n.avatar, color) : null;
+    if (badge) {
+      ctx.globalAlpha = n.fade * n.face;
+      ctx.drawImage(badge, cx - r - 0.75, cy - r - 0.75, r * 2 + 1.5, r * 2 + 1.5);
+    } else if (n.face > 0) {
+      const sprite = this.view.hqRendering && n.avatar ? this.sprite(n.avatar) : null;
+      ctx.globalAlpha = n.fade * n.face;
+      circle(r);
+      // Many logos are black on transparent, so avatars sit on white in both themes.
+      ctx.fillStyle = sprite ? '#ffffff' : this.theme.canvas;
+      ctx.fill();
+      if (sprite) ctx.drawImage(sprite, cx - r + 1, cy - r + 1, r * 2 - 2, r * 2 - 2);
+      else {
+        ctx.fillStyle = hexAlpha(color, this.isDark ? 0.3 : 0.16);
+        ctx.fill();
+      }
+      // The initial stands in for a missing avatar, not for one still loading, where it would flash.
+      if (!sprite && !(n.avatar && this.view.hqRendering && this.images.get(n.avatar) !== 'error')) {
+        ctx.fillStyle = readableInk(n.color, this.isDark);
+        ctx.font = `600 ${Math.round(r * 0.9)}px ${FONT}`;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(n.name.replace(/^[^\p{L}\p{N}]+/u, '').charAt(0).toUpperCase(), cx, cy + r * 0.05);
+      }
+      circle(r);
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+    }
+    if (active) {
+      ctx.globalAlpha = 1;
+      circle(r + 3.5);
+      ctx.strokeStyle = n.id === selectedId ? this.theme.selected : this.theme.labelText;
+      ctx.lineWidth = 2;
+      ctx.stroke();
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  /* ---- avatars ---------------------------------------------------------- */
+
+  /** Avatars load when a node first shows its face, a few at a time. */
+  private sprite(url: string): HTMLCanvasElement | null {
+    const ready = this.sprites.get(url);
+    if (ready) return ready;
+    const img = this.images.get(url);
+    if (img === undefined) {
+      this.images.set(url, 'loading');
+      this.imageQueue.push(url);
+      this.pumpImages();
+    }
+    if (!(img instanceof HTMLImageElement)) return null;
+    if (this.spriteBudget <= 0) {
+      this.requestDraw();
+      return null;
+    }
+    this.spriteBudget -= 1;
     const size = Math.max(1, Math.min(img.naturalWidth || AVATAR_SPRITE, AVATAR_SPRITE));
     const sprite = document.createElement('canvas');
     sprite.width = sprite.height = size;
@@ -784,716 +1382,63 @@ export class GraphCanvas {
     return sprite;
   }
 
-  private worldView(): Box {
-    const { k, x, y } = this.transform;
-    return { x0: -x / k, y0: -y / k, x1: (this.width - x) / k, y1: (this.height - y) / k };
+  /** Avatar, white backing, and topic ring as one image: with every avatar on screen, three draws each would cost frames. */
+  private badge(url: string, color: string): HTMLCanvasElement | null {
+    const key = `${url}|${color}`;
+    const ready = this.badges.get(key);
+    if (ready) return ready;
+    const sprite = this.sprite(url);
+    if (!sprite) return null;
+    const badge = document.createElement('canvas');
+    badge.width = badge.height = BADGE;
+    const g = badge.getContext('2d');
+    if (!g) return null;
+    const ring = BADGE * 0.055;
+    g.beginPath();
+    g.arc(BADGE / 2, BADGE / 2, (BADGE - ring) / 2, 0, Math.PI * 2);
+    g.fillStyle = '#ffffff';
+    g.fill();
+    g.drawImage(sprite, ring, ring, BADGE - ring * 2, BADGE - ring * 2);
+    g.strokeStyle = color;
+    g.lineWidth = ring;
+    g.stroke();
+    this.badges.set(key, badge);
+    return badge;
   }
 
-  private onScreen(x: number, y: number, pad: number, v: Box): boolean {
-    return this.width <= 0 || this.height <= 0 || (x + pad >= v.x0 && x - pad <= v.x1 && y + pad >= v.y0 && y - pad <= v.y1);
-  }
-
-  private toWorld(clientX: number, clientY: number) {
-    const rect = this.canvas.getBoundingClientRect();
-    const sx = clientX - rect.left;
-    const sy = clientY - rect.top;
-    return { sx, sy, x: (sx - this.transform.x) / this.transform.k, y: (sy - this.transform.y) / this.transform.k };
-  }
-
-  private hitTest(x: number, y: number): SimNode | null {
-    const pad = Math.min(14, Math.max(3, 6 / Math.max(this.transform.k, 0.05)));
-    if (this.nodes.length >= 64) {
-      const staticReady = this.settled && !this.coasting && this.spatialSettledBuilt;
-      if (!staticReady && this.spatialSeq !== this.drawSeq) {
-        this.spatial.rebuild(this.nodes, (n) => (this.settled && !this.coasting ? { x: n.x ?? 0, y: n.y ?? 0 } : this.place(n)));
-        this.spatialSeq = this.drawSeq;
-        this.spatialSettledBuilt = this.settled && !this.coasting;
-      }
-      return this.spatial.findNearest(
-        x,
-        y,
-        pad,
-        (n) => this.view.visible.has(n.id) || n.id === this.view.selectedId || Boolean(this.view.pathNodes?.has(n.id)),
-      );
-    }
-    let best: SimNode | null = null;
-    let bestDistSq = Infinity;
-    for (let i = this.nodes.length - 1; i >= 0; i -= 1) {
-      const n = this.nodes[i];
-      if (!this.view.visible.has(n.id) && n.id !== this.view.selectedId && !this.view.pathNodes?.has(n.id)) continue;
-      const r = n.radius + pad;
-      const p = this.place(n);
-      const d2 = (p.x - x) ** 2 + (p.y - y) ** 2;
-      if (d2 <= r * r && d2 < bestDistSq) {
-        best = n;
-        bestDistSq = d2;
-      }
-    }
-    return best;
-  }
-
-  private hitTestClusterPill(x: number, y: number): number | null {
-    for (let i = this.clusterPillBoxes.length - 1; i >= 0; i -= 1) {
-      const b = this.clusterPillBoxes[i];
-      if (x >= b.x0 && x <= b.x1 && y >= b.y0 && y <= b.y1) return b.id;
-    }
-    return null;
-  }
-
-  private takeOverViewport(): void {
-    this.userInteracted = true;
-    this.bursting = false;
-    this.pendingFocus = null;
-    this.pendingFitNodes = null;
-    this.followUntil = 0;
-    this.animation = null;
-  }
-
-  private onPointerDown = (e: PointerEvent) => {
-    this.canvas.setPointerCapture(e.pointerId);
-    this.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
-    this.takeOverViewport();
-    if (this.pointers.size === 2) {
-      const [a, b] = [...this.pointers.values()];
-      const rect = this.canvas.getBoundingClientRect();
-      this.gesture = { kind: 'pinch', distance: Math.hypot(a.x - b.x, a.y - b.y), origin: { ...this.transform }, center: { x: (a.x + b.x) / 2 - rect.left, y: (a.y + b.y) / 2 - rect.top } };
-      return;
-    }
-    const { sx, sy, x, y } = this.toWorld(e.clientX, e.clientY);
-    const node = this.hitTest(x, y);
-    this.gesture = node ? { kind: 'drag', node, moved: false } : { kind: 'pan', startX: sx, startY: sy, origin: { ...this.transform }, moved: false };
-    this.canvas.style.cursor = 'grabbing';
-  };
-
-  private onPointerMove = (e: PointerEvent) => {
-    if (this.pointers.has(e.pointerId)) this.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
-    const { sx, sy, x, y } = this.toWorld(e.clientX, e.clientY);
-    const g = this.gesture;
-    if (g?.kind === 'pinch' && this.pointers.size === 2) {
-      const [a, b] = [...this.pointers.values()];
-      this.zoomAt(g.center.x, g.center.y, Math.hypot(a.x - b.x, a.y - b.y) / Math.max(1, g.distance), 0, g.origin);
-    } else if (g?.kind === 'drag') {
-      if (!g.moved) {
-        g.moved = true;
-        this.bakeDrift();
-        this.settled = false;
-        this.spatialSettledBuilt = false;
-        this.hullCache = null;
-        const sim = this.ensureSimulation();
-        if (this.reduceMotion) sim.stop();
-        else sim.alphaTarget(0.3).alpha(0.3).restart();
-      }
-      g.node.fx = x;
-      g.node.fy = y;
-      if (this.reduceMotion) Object.assign(g.node, { x, y });
-      this.requestDraw();
-    } else if (g?.kind === 'pan') {
-      if (Math.hypot(sx - g.startX, sy - g.startY) > 3) g.moved = true;
-      this.transform = { ...g.origin, x: g.origin.x + sx - g.startX, y: g.origin.y + sy - g.startY };
-      this.requestDraw();
-    } else if (e.pointerType === 'mouse') {
-      const hitNode = this.hitTest(x, y);
-      this.setHover(hitNode?.id ?? null, hitNode ? null : this.view.selectedId == null ? this.hitTestClusterPill(x, y) : null);
-    }
-  };
-
-  private onPointerUp = (e: PointerEvent) => {
-    this.pointers.delete(e.pointerId);
-    const g = this.gesture;
-    this.gesture = null;
-    this.canvas.style.cursor = this.hoverId != null || this.hoverClusterId != null ? 'pointer' : 'grab';
-    if (g?.kind === 'drag') {
-      if (g.moved && this.reduceMotion) {
-        const sim = this.ensureSimulation();
-        sim.stop();
-        sim.alphaTarget(0.3).alpha(0.3);
-        for (let i = 0; i < 60; i += 1) sim.tick();
-        sim.alphaTarget(0);
-        this.settled = true;
-        this.hullCache = null;
-        this.coasting = false;
-        this.requestDraw();
-      }
-      g.node.fx = g.node.fy = undefined;
-      if (g.moved && !this.reduceMotion) this.sim?.alphaTarget(0);
-      else if (!g.moved) {
-        this.callbacks.onSelect(g.node.id);
-        if (!this.view.pathNodes?.size) this.focusNode(g.node.id, 380);
-      }
-    } else if (g?.kind === 'pan' && !g.moved) {
-      const { x, y } = this.toWorld(e.clientX, e.clientY);
-      const pillCluster = this.view.selectedId == null ? this.hitTestClusterPill(x, y) : null;
-      if (pillCluster != null && this.callbacks.onClusterClick) this.callbacks.onClusterClick(pillCluster);
-      else this.callbacks.onSelect(null);
-    }
-  };
-
-  private onPointerLeave = () => {
-    if (!this.gesture) this.setHover(null, null);
-  };
-
-  private onDoubleClick = (e: MouseEvent) => {
-    const { x, y } = this.toWorld(e.clientX, e.clientY);
-    const node = this.hitTest(x, y);
-    if (node) this.callbacks.onNodeDoubleClick?.(node.id);
-    else this.resetView();
-  };
-
-  private onWheel = (e: WheelEvent) => {
-    e.preventDefault();
-    this.takeOverViewport();
-    const { sx, sy } = this.toWorld(e.clientX, e.clientY);
-    this.zoomAt(sx, sy, Math.exp(-e.deltaY * 0.002), 0);
-  };
-
-  private setHover(id: number | null, clusterId: number | null = null): void {
-    if (id === this.hoverId && clusterId === this.hoverClusterId) return;
-    const prevId = this.hoverId;
-    this.hoverId = id;
-    this.hoverClusterId = clusterId;
-    this.linkStylesReady = false;
-    if (!this.gesture) this.canvas.style.cursor = id != null || clusterId != null ? 'pointer' : 'grab';
-    if (prevId !== id) this.callbacks.onHover(id);
-    this.requestDraw();
-  }
-
-  private requestDraw(immediate = true): void {
-    if (immediate) this.paintNow = true;
-    if (!this.frame) this.frame = requestAnimationFrame(this.draw);
-  }
-
-  private motionTime(now = performance.now()): number {
-    return now / 1000 - this.paused;
-  }
-
-  private sway(node: SimNode, t: number) {
-    return { x: Math.sin(t * node.freq + node.phase) * DRIFT_PX, y: Math.cos(t * node.freq * 0.83 + node.phase * 1.7) * DRIFT_PX };
-  }
-
-  private place(node: SimNode, t = this.motionTime()) {
-    const x = node.x ?? 0;
-    const y = node.y ?? 0;
-    if (!this.coasting) return { x, y };
-    const now = this.sway(node, t);
-    const origin = this.sway(node, this.coastT0);
-    return { x: x + now.x - origin.x, y: y + now.y - origin.y };
-  }
-
-  private bakeDrift(): void {
-    if (!this.coasting) return;
-    const t = this.motionTime();
-    for (const n of this.nodes) {
-      const p = this.place(n, t);
-      n.x = p.x;
-      n.y = p.y;
-      n.vx = n.vy = 0;
-    }
-    this.coasting = false;
-  }
-
-  private draw = (now: number) => {
-    this.frame = 0;
-    const painting = this.paintNow || !this.coasting || this.animation != null || this.nodesAnimating || (!this.userInteracted && now < this.followUntil) || now - this.lastDraw >= IDLE_FRAME_MS;
-    this.paintNow = false;
-    if (!painting) {
-      this.requestDraw(false);
-      return;
-    }
-    const dt = this.lastDraw ? Math.max(0.001, (now - this.lastDraw) / 1000) : 1 / 60;
-    this.lastDraw = now;
-    this.drawSeq += 1;
-
-    if (this.animation) {
-      const { from, to, start, duration } = this.animation;
-      const t = Math.min(1, (now - start) / duration);
-      const e = easeOutQuart(t);
-      this.transform = { k: from.k + (to.k - from.k) * e, x: from.x + (to.x - from.x) * e, y: from.y + (to.y - from.y) * e };
-      if (t >= 1) this.animation = null;
-      else this.requestDraw();
-    } else if (!this.userInteracted && now < this.followUntil) {
-      const target = this.fitTransform();
-      if (target) {
-        if (target.k > 1.2) {
-          const ratio = 1.2 / target.k;
-          const cx = this.stageCenterX();
-          target.x = cx - (cx - target.x) * ratio;
-          target.y = this.height / 2 - (this.height / 2 - target.y) * ratio;
-          target.k = 1.2;
-        }
-        const k = damp(5.5, dt);
-        this.transform = {
-          k: this.transform.k + (target.k - this.transform.k) * k,
-          x: this.transform.x + (target.x - this.transform.x) * k,
-          y: this.transform.y + (target.y - this.transform.y) * k,
-        };
-      }
-      this.requestDraw();
-    } else if (this.bursting && this.followUntil && now >= this.followUntil) {
-      if (!this.settled) {
-        this.followUntil = now + 1500;
-        this.requestDraw();
-      } else this.finishBurst();
-    }
-
-    const dark = document.documentElement.classList.contains('dark');
-    if (dark !== this.isDark) {
-      this.isDark = dark;
-      this.linkStylesReady = false;
-    }
-    this.theme = canvasTheme(dark);
-
-    const { ctx, transform: tf } = this;
-    const zoomPct = Math.max(5, Math.round(tf.k * 100));
-    if (zoomPct !== this.lastZoomPct) {
-      this.lastZoomPct = zoomPct;
-      this.callbacks.onZoomChange?.(zoomPct);
-    }
-    ctx.setTransform(1, 0, 0, 1, 0, 0);
-    ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
-    ctx.setTransform(this.dpr * tf.k, 0, 0, this.dpr * tf.k, this.dpr * tf.x, this.dpr * tf.y);
-
-    const activeNodeHover = this.hoverId ?? this.externalNodeId;
-    const activeClusterHover = this.hoverClusterId ?? this.externalClusterId;
-    const hover = activeNodeHover != null ? (this.nodeById.get(activeNodeHover) ?? null) : activeClusterHover != null ? { id: -1, cluster_id: activeClusterHover } : null;
-    const focus: FocusContext = { selectedId: this.view.selectedId ?? undefined, hover, neighbors: this.view.neighbors, visible: this.view.visible };
-
-    const fadeStep = damp(14, dt);
-    const popStep = damp(18, dt);
-    const pathNodes = this.view.pathNodes;
-    const pathActive = Boolean(pathNodes && pathNodes.size > 0);
-    let animating = false;
-    for (const node of this.nodes) {
-      const onPath = pathActive && pathNodes!.has(node.id);
-      const emph = node.id === focus.selectedId || node.id === focus.hover?.id || onPath;
-      const targetFade = pathActive
-        ? emph
-          ? 1
-          : UNFOCUSED_NODE_ALPHA
-        : !focus.visible.has(node.id) && !emph
-          ? 0.25
-          : nodeDimmed(node, focus) && !emph
-            ? UNFOCUSED_NODE_ALPHA
-            : 1;
-      const targetScale = node.id === focus.selectedId || node.id === focus.hover?.id ? 1.1 : onPath ? 1.06 : 1;
-      if (this.reduceMotion || Math.abs(node.fade - targetFade) < 0.008) node.fade = targetFade;
-      else {
-        node.fade += (targetFade - node.fade) * fadeStep;
-        animating = true;
-      }
-      if (this.reduceMotion || Math.abs(node.scalePop - targetScale) < 0.005) node.scalePop = targetScale;
-      else {
-        node.scalePop += (targetScale - node.scalePop) * popStep;
-        animating = true;
-      }
-    }
-    this.nodesAnimating = animating;
-    if (animating) this.requestDraw();
-
-    const view = this.worldView();
-    const t = this.motionTime(now);
-    const driftMargin = 48 / Math.max(tf.k, 0.25);
-    for (const n of this.nodes) {
-      const nx = n.x ?? 0;
-      const ny = n.y ?? 0;
-      // Skip sine-wave drift math for off-screen nodes when settled
-      if (
-        this.settled &&
-        (nx + n.radius + driftMargin < view.x0 ||
-          nx - n.radius - driftMargin > view.x1 ||
-          ny + n.radius + driftMargin < view.y0 ||
-          ny - n.radius - driftMargin > view.y1)
-      ) {
-        n.drawX = nx;
-        n.drawY = ny;
-      } else {
-        const p = this.place(n, t);
-        n.drawX = p.x;
-        n.drawY = p.y;
-      }
-    }
-    const hulls = this.settled ? (this.hullCache ??= this.computeClusterHulls(focus.visible)) : this.computeClusterHulls(focus.visible);
-    const anchors = pathActive ? [] : this.drawHulls(hulls, focus, tf.k);
-    const macroHighwaysActive = !pathActive && focus.selectedId === undefined && tf.k < 0.65 && hulls.length >= 2;
-    if (macroHighwaysActive) {
-      this.drawClusterHighways(hulls, focus, tf.k);
-    }
-    const macroLinkFade = macroHighwaysActive && this.view.showTrajectories && tf.k < 0.55
-      ? Math.max(0.22, (tf.k - 0.25) / 0.3)
-      : 1;
-    this.drawLinks({ ...focus, showTrajectories: this.view.showTrajectories, clusterOf: this.clusterOf }, view, macroLinkFade);
-    const emphasized: SimNode[] = [];
-    const labelCandidates: SimNode[] = [];
-    for (const node of this.nodes) {
-      const onPath = pathActive && pathNodes!.has(node.id);
-      if (onPath || showLabel(node.id, focus)) labelCandidates.push(node);
-      if (onPath || node.id === focus.selectedId || node.id === hover?.id) emphasized.push(node);
-      else this.drawNode(node, focus, tf.k, view);
-    }
-    emphasized.forEach((n) => this.drawNode(n, focus, tf.k, view));
-    this.drawClusterLabels(anchors, focus, tf.k);
-    this.drawNodeLabels(labelCandidates, focus, tf.k, view);
-    if (this.coasting) this.requestDraw(false);
-  };
-
-  private traceSmoothHull(hull: { x: number; y: number }[], pad: number): void {
-    const { ctx } = this;
-    const cx = hull.reduce((s, p) => s + p.x, 0) / hull.length;
-    const cy = hull.reduce((s, p) => s + p.y, 0) / hull.length;
-    const pts = hull.map((p) => {
-      const d = Math.hypot(p.x - cx, p.y - cy) || 1;
-      return { x: p.x + ((p.x - cx) / d) * pad, y: p.y + ((p.y - cy) / d) * pad };
-    });
-    ctx.beginPath();
-    ctx.moveTo((pts[pts.length - 1].x + pts[0].x) / 2, (pts[pts.length - 1].y + pts[0].y) / 2);
-    for (let i = 0; i < pts.length; i += 1) {
-      const curr = pts[i];
-      const next = pts[(i + 1) % pts.length];
-      ctx.quadraticCurveTo(curr.x, curr.y, (curr.x + next.x) / 2, (curr.y + next.y) / 2);
-    }
-    ctx.closePath();
-  }
-
-  private computeClusterHulls(visible: ReadonlySet<number>) {
-    const groups = new Map<number, SimNode[]>();
-    for (const n of this.nodes) {
-      if (n.cluster_id == null || !visible.has(n.id)) continue;
-      let list = groups.get(n.cluster_id);
-      if (!list) groups.set(n.cluster_id, (list = []));
-      list.push(n);
-    }
-    const out: { id: number; name: string; color: string; hull: { x: number; y: number }[]; cx: number; cy: number; count: number }[] = [];
-    for (const [cid, members] of groups) {
-      const c = this.clusters.get(cid);
-      if (!c || members.length < 3) continue;
-      const placed = members.map((n) => ({ x: this.settled ? n.x! : n.drawX!, y: this.settled ? n.y! : n.drawY! }));
-      const hull = convexHull(placed);
-      if (hull.length < 3) continue;
-      out.push({ id: cid, name: c.name, color: c.color, hull, cx: placed.reduce((s, p) => s + p.x, 0) / placed.length, cy: placed.reduce((s, p) => s + p.y, 0) / placed.length, count: members.length });
-    }
-    return out;
-  }
-
-  private getActiveHighways(visible: ReadonlySet<number>): { a: number; b: number; weight: number; count: number }[] {
-    if (visible.size >= this.nodes.length) return this.clusterHighways;
-    if (this.filteredHighways && this.filteredHighways.visible === visible) {
-      return this.filteredHighways.items;
-    }
-    const hwMap = new Map<string, { a: number; b: number; weight: number; count: number }>();
-    for (const l of this.links) {
-      if (!visible.has(l.sourceId) || !visible.has(l.targetId)) continue;
-      const ca = l.source.cluster_id;
-      const cb = l.target.cluster_id;
-      if (ca == null || cb == null || ca === cb) continue;
-      const lo = Math.min(ca, cb);
-      const hi = Math.max(ca, cb);
-      const k = `${lo}:${hi}`;
-      const prev = hwMap.get(k);
-      if (prev) {
-        prev.weight += l.weight;
-        prev.count += 1;
-      } else hwMap.set(k, { a: lo, b: hi, weight: l.weight, count: 1 });
-    }
-    const items = [...hwMap.values()].sort((x, y) => y.weight - x.weight || y.count - x.count).slice(0, 36);
-    this.filteredHighways = { visible, items };
-    return items;
-  }
-
-  /** Macro zoom-out LOD: curved inter-cluster highway arcs weighted by cross-domain bridge volume. */
-  private drawClusterHighways(
-    hulls: { id: number; cx: number; cy: number; color: string }[],
-    focus: FocusContext,
-    scale: number,
-  ): void {
-    if (!this.view.showTrajectories) return;
-    const highways = this.getActiveHighways(focus.visible);
-    if (!highways.length) return;
-    const centroidById = new Map(hulls.map((h) => [h.id, h]));
-    const fade = Math.max(0, Math.min(1, (0.65 - scale) / 0.35));
-    if (fade <= 0.02) return;
-    const focusedCluster = focusClusterId(focus);
-    const { ctx } = this;
-    ctx.save();
-    for (const hw of highways) {
-      const a = centroidById.get(hw.a);
-      const b = centroidById.get(hw.b);
-      if (!a || !b) continue;
-      const emphasized = focusedCluster != null && (focusedCluster === hw.a || focusedCluster === hw.b);
-      if (focusedCluster != null && !emphasized) continue;
-      const mx = (a.cx + b.cx) / 2;
-      const my = (a.cy + b.cy) / 2;
-      const dx = b.cx - a.cx;
-      const dy = b.cy - a.cy;
-      const cpx = mx - dy * 0.14;
-      const cpy = my + dx * 0.14;
-      const focusColor = focusedCluster === hw.b ? b.color : a.color;
-      ctx.beginPath();
-      ctx.moveTo(a.cx, a.cy);
-      ctx.quadraticCurveTo(cpx, cpy, b.cx, b.cy);
-      ctx.strokeStyle = emphasized
-        ? hexAlpha(focusColor, 0.42 * fade)
-        : this.isDark
-          ? `rgba(255, 255, 255, ${(0.12 * fade).toFixed(3)})`
-          : `rgba(0, 0, 0, ${(0.1 * fade).toFixed(3)})`;
-      ctx.lineWidth = (1 + Math.min(4, Math.log1p(hw.count))) / scale;
-      ctx.stroke();
-    }
-    ctx.restore();
-  }
-
-  private drawHulls(
-    hulls: { id: number; name: string; color: string; hull: { x: number; y: number }[]; cx: number; cy: number; count: number }[],
-    focus: FocusContext,
-    scale: number,
-  ) {
-    const anchors: { id: number; name: string; color: string; x: number; y: number; count: number; focused: boolean }[] = [];
-    const focusedCluster = focusClusterId(focus);
-    if (focus.selectedId !== undefined && focusedCluster == null) return anchors;
-    const { ctx } = this;
-    for (const item of hulls) {
-      const isFocused = focusedCluster === item.id;
-      if (focusedCluster != null && !isFocused) continue;
-      this.traceSmoothHull(item.hull, 16 / Math.max(scale, 0.5));
-      ctx.fillStyle = hexAlpha(item.color, isFocused ? this.theme.hullFocusFillAlpha : this.theme.hullRestFillAlpha);
-      ctx.fill();
-      ctx.strokeStyle = hexAlpha(item.color, isFocused ? this.theme.hullFocusStrokeAlpha : this.theme.hullRestStrokeAlpha);
-      ctx.lineWidth = (isFocused ? 1.5 : 1) / scale;
-      ctx.stroke();
-      if (item.name) anchors.push({ id: item.id, name: item.name, color: item.color, x: item.cx, y: item.cy, count: item.count, focused: isFocused });
-    }
-    return anchors;
-  }
-
-  private measureLabelWidth(weight: 500 | 600, fontSize: number, text: string): number {
-    const key = `${weight}|${text}`;
-    let baseWidth = this.textWidths.get(key);
-    if (baseWidth === undefined) {
-      if (this.textWidths.size > 4000) this.textWidths.clear();
-      const prevFont = this.ctx.font;
-      this.ctx.font = `${weight} 12px ${FONT}`;
-      baseWidth = this.ctx.measureText(text).width;
-      this.ctx.font = prevFont;
-      this.textWidths.set(key, baseWidth);
-    }
-    return baseWidth * (fontSize / 12);
-  }
-
-  private drawPill(x: number, y: number, w: number, h: number, r: number, fill: string, stroke: string, lineWidth: number, shadow = false): void {
-    const { ctx } = this;
-    const rad = Math.min(r, w / 2, h / 2);
-    const trace = (ox = 0, oy = 0) => {
-      const px = x + ox;
-      const py = y + oy;
-      ctx.beginPath();
-      ctx.moveTo(px + rad, py);
-      ctx.arcTo(px + w, py, px + w, py + h, rad);
-      ctx.arcTo(px + w, py + h, px, py + h, rad);
-      ctx.arcTo(px, py + h, px, py, rad);
-      ctx.arcTo(px, py, px + w, py, rad);
-      ctx.closePath();
-    };
-    trace();
-    ctx.fillStyle = fill;
-    ctx.fill();
-    ctx.strokeStyle = stroke;
-    ctx.lineWidth = lineWidth;
-    ctx.stroke();
-    if (shadow) {
-      // Crisp outer bottom-edge elevation rim: avoids Canvas 2D shadowBlur stalls
-      // and prevents dark bleed through translucent pill backgrounds.
-      ctx.beginPath();
-      ctx.moveTo(x + rad, y + h + lineWidth * 0.75);
-      ctx.lineTo(x + w - rad, y + h + lineWidth * 0.75);
-      ctx.strokeStyle = this.isDark ? 'rgba(0, 0, 0, 0.42)' : 'rgba(15, 23, 42, 0.1)';
-      ctx.lineWidth = lineWidth * 1.25;
-      ctx.stroke();
+  private pumpImages(): void {
+    while (!this.destroyed && this.imageInFlight < 12 && this.imageQueue.length) {
+      const url = this.imageQueue.shift()!;
+      this.imageInFlight += 1;
+      const img = new Image();
+      img.crossOrigin = 'anonymous';
+      const done = (ok: boolean) => {
+        this.imageInFlight -= 1;
+        this.images.set(url, ok ? img : 'error');
+        if (ok) this.requestDraw();
+        this.pumpImages();
+      };
+      img.src = url;
+      // Decoded off the main thread, so the first draw does not stall a frame.
+      img.decode().then(() => done(true), () => done(false));
     }
   }
 
-  private drawClusterLabels(anchors: { id: number; name: string; color: string; x: number; y: number; count: number; focused: boolean }[], focus: FocusContext, scale: number): void {
-    this.clusterPillBoxes = [];
-    if (!anchors.length || focus.selectedId !== undefined) return;
-    const focusedHover = focusClusterId(focus) != null;
-    if (!this.view.showClusterLabels && !focusedHover) return;
-    if (!focusedHover && (scale > 1.65 || (anchors.length === 1 && scale > 1.15))) return;
-    const zoomFade = focusedHover ? 1 : scale > 1.2 ? Math.max(0, 1 - (scale - 1.2) / 0.45) : 1;
-    if (zoomFade <= 0.05) return;
-
-    const { ctx } = this;
-    const compact = this.width < 520;
-    const ordered = [...anchors].sort((a, b) => Number(b.focused) - Number(a.focused) || b.count - a.count);
-    const boxes: Box[] = [];
-    const fontPx = (compact ? 10 : 11.5) / scale;
-    const dotR = (compact ? 2.5 : 3) / scale;
-    const gap = (compact ? 4 : 5) / scale;
-    const padX = (compact ? 5.5 : 7) / scale;
-    const padY = (compact ? 3 : 4) / scale;
-    const margin = (compact ? 5 : 4) / scale;
-    const maxChars = compact ? 10 : 16;
-
-    ctx.save();
-    ctx.font = `500 ${fontPx}px ${FONT}`;
-    ctx.textBaseline = 'middle';
-    ctx.textAlign = 'left';
-    for (const a of ordered) {
-      const label = a.name.length > maxChars ? `${a.name.slice(0, maxChars - 1)}…` : a.name;
-      const boxW = padX * 2 + dotR * 2 + gap + this.measureLabelWidth(500, fontPx, label);
-      const boxH = fontPx + padY * 2;
-      const x0 = a.x - boxW / 2;
-      const y0 = a.y - boxH / 2;
-      const rect = { x0: x0 - margin, y0: y0 - margin, x1: x0 + boxW + margin, y1: y0 + boxH + margin };
-      if (!a.focused && boxes.some((b) => overlaps(rect, b))) continue;
-      boxes.push(rect);
-      this.clusterPillBoxes.push({ id: a.id, x0, y0, x1: x0 + boxW, y1: y0 + boxH });
-      ctx.globalAlpha = a.focused ? 0.98 : 0.92 * zoomFade;
-      this.drawPill(x0, y0, boxW, boxH, 6 / scale, a.focused ? this.theme.labelBg : this.theme.clusterPillBg, a.focused ? hexAlpha(a.color, 0.65) : this.theme.clusterPillBorder, (a.focused ? 1.25 : 1) / scale, true);
-      ctx.beginPath();
-      ctx.arc(x0 + padX + dotR, a.y, dotR, 0, Math.PI * 2);
-      ctx.fillStyle = a.color;
-      ctx.fill();
-      ctx.fillStyle = a.focused ? this.theme.labelText : this.theme.clusterPillText;
-      ctx.fillText(label, x0 + padX + dotR * 2 + gap, a.y + 0.5 / scale);
+  /** The current view as a PNG on the page's background. */
+  async exportPng(): Promise<Blob | null> {
+    if (!this.canvas.width || !this.canvas.height) return null;
+    const out = document.createElement('canvas');
+    out.width = this.canvas.width;
+    out.height = this.canvas.height;
+    const g = out.getContext('2d');
+    if (!g) return null;
+    g.fillStyle = this.theme.canvas;
+    g.fillRect(0, 0, out.width, out.height);
+    try {
+      g.drawImage(this.canvas, 0, 0);
+      return await new Promise((resolve) => out.toBlob(resolve, 'image/png'));
+    } catch {
+      return null;
     }
-    ctx.restore();
-  }
-
-  private drawNodeLabels(candidates: SimNode[], focus: FocusContext, scale: number, view: Box): void {
-    if (!candidates.length) return;
-    const { ctx } = this;
-    const pathNodes = this.view.pathNodes;
-    const prio = (id: number) => (id === focus.selectedId ? 4 : pathNodes?.has(id) ? 3 : id === focus.hover?.id ? 2 : 1);
-    const ordered = [...candidates].sort((a, b) => prio(b.id) - prio(a.id) || b.radius - a.radius).slice(0, 18);
-    const placed: Box[] = [];
-    const fontSize = Math.min(20, 12 / scale);
-    const padX = 5.5 / scale;
-    const padY = 2.5 / scale;
-    const margin = 3 / scale;
-
-    ctx.save();
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    for (const n of ordered) {
-      const onPath = Boolean(pathNodes?.has(n.id));
-      const primary = n.id === focus.selectedId || n.id === focus.hover?.id || onPath;
-      const x = n.drawX!;
-      const y = n.drawY!;
-      if (!this.onScreen(x, y, n.radius + fontSize * 8, view)) continue;
-      const weight = primary ? 600 : 500;
-      ctx.font = `${weight} ${fontSize}px ${FONT}`;
-      const boxW = this.measureLabelWidth(weight, fontSize, n.name) + padX * 2;
-      const boxH = fontSize + padY * 2;
-      const bx = x - boxW / 2;
-      const by = y + n.radius * n.scalePop + 4 / scale;
-      const rect = { x0: bx - margin, y0: by - margin, x1: bx + boxW + margin, y1: by + boxH + margin };
-      if (!primary && placed.some((b) => overlaps(rect, b))) continue;
-      placed.push(rect);
-      ctx.globalAlpha = primary ? 1 : Math.min(0.95, n.fade);
-      this.drawPill(bx, by, boxW, boxH, 4 / scale, this.theme.labelBg, primary ? hexAlpha(this.theme.selected, 0.45) : this.theme.labelBorder, 1 / scale);
-      ctx.fillStyle = this.theme.labelText;
-      ctx.fillText(n.name, x, by + boxH / 2 + 0.5 / scale);
-    }
-    ctx.restore();
-  }
-
-  private drawLinks(context: LinkContext, view: Box, macroAlphaScale = 1): void {
-    const { ctx } = this;
-    const pathEdges = this.view.pathEdges;
-    const pathActive = Boolean(pathEdges && pathEdges.size > 0);
-    if (!this.linkStylesReady) {
-      const colors = { hidden: COLORS.TRANSPARENT, ghost: this.theme.ghostLink, active: this.theme.linkActive, default: this.theme.linkDefault, dim: this.theme.linkDim };
-      const baseLinks: SimLink[] = [];
-      const activeLinks: SimLink[] = [];
-      for (const l of this.links) {
-        if (pathActive && pathEdges!.has(pathEdgeKey(l.sourceId, l.targetId))) {
-          l.stroke = { color: this.theme.linkActive, width: 2.5 };
-          activeLinks.push(l);
-          continue;
-        }
-        const kind = pathActive ? (context.showTrajectories && this.overview.has(l) ? 'dim' : 'hidden') : classifyLink(l, context, this.overview.has(l));
-        const width = LINK_WIDTH[kind];
-        l.stroke = { color: colors[kind], width };
-        if (width) (kind === 'active' ? activeLinks : baseLinks).push(l);
-      }
-      this.paintedLinks = [...baseLinks, ...activeLinks];
-      this.linkStylesReady = true;
-    }
-    // Batch consecutive links with identical (color, width, quantized alpha) into one path to cut stroke() overhead.
-    let curColor = '';
-    let curWidth = -1;
-    let curAlpha = -1;
-    let pathOpen = false;
-    const flush = () => {
-      if (!pathOpen) return;
-      ctx.stroke();
-      pathOpen = false;
-    };
-    for (const l of this.paintedLinks) {
-      const x1 = l.source.drawX!;
-      const y1 = l.source.drawY!;
-      const x2 = l.target.drawX!;
-      const y2 = l.target.drawY!;
-      const bulge = Math.hypot(x2 - x1, y2 - y1) * 0.1;
-      if (this.width > 0 && (Math.max(x1, x2) + bulge < view.x0 || Math.min(x1, x2) - bulge > view.x1 || Math.max(y1, y2) + bulge < view.y0 || Math.min(y1, y2) - bulge > view.y1)) continue;
-      const rawAlpha = Math.min(l.source.fade, l.target.fade, 1) ** 0.5 * macroAlphaScale;
-      if (rawAlpha <= 0) continue;
-      const alpha = Math.round(rawAlpha * 10) / 10;
-      const { color, width } = l.stroke!;
-      if (color !== curColor || width !== curWidth || alpha !== curAlpha) {
-        flush();
-        ctx.globalAlpha = alpha;
-        ctx.strokeStyle = color;
-        ctx.lineWidth = width;
-        ctx.beginPath();
-        curColor = color;
-        curWidth = width;
-        curAlpha = alpha;
-        pathOpen = true;
-      }
-      ctx.moveTo(x1, y1);
-      ctx.quadraticCurveTo((x1 + x2) / 2 + (y2 - y1) * 0.1, (y1 + y2) / 2 - (x2 - x1) * 0.1, x2, y2);
-    }
-    flush();
-    ctx.globalAlpha = 1;
-  }
-
-  private drawNode(node: SimNode, focus: FocusContext, scale: number, view: Box): void {
-    const { ctx } = this;
-    const r = node.radius * node.scalePop;
-    const x = node.drawX!;
-    const y = node.drawY!;
-    if (!this.onScreen(x, y, r + 6 / scale, view)) return;
-    const visible = focus.visible.has(node.id);
-    const isSelected = focus.selectedId === node.id;
-    const isHovered = focus.hover?.id === node.id;
-    const onPath = Boolean(this.view.pathNodes?.has(node.id));
-    const dimmed = nodeDimmed(node, focus);
-    const resting = focus.selectedId === undefined && focus.hover == null && !onPath;
-    const ghost = !visible && !isSelected && !isHovered && !onPath;
-    const color = ghost ? this.theme.ghostNode : dimmed && !onPath ? COLORS.NODE_DEFAULT : nodeColor(node, focus);
-
-    ctx.globalAlpha = node.fade;
-    const sprite = this.view.hqRendering && node.avatar && !ghost ? this.avatarSprite(node.avatar) : null;
-    if (sprite) {
-      ctx.drawImage(sprite, x - r, y - r, r * 2, r * 2);
-      if (!isSelected && !isHovered && !onPath) {
-        ctx.beginPath();
-        ctx.arc(x, y, r, 0, Math.PI * 2);
-        ctx.strokeStyle = resting && node.cluster_id != null && node.color ? hexAlpha(node.color, 0.55) : this.theme.ring;
-        ctx.lineWidth = (resting && node.cluster_id != null ? 1.35 : 1) / scale;
-        ctx.stroke();
-      }
-    } else {
-      ctx.beginPath();
-      ctx.arc(x, y, ghost ? r * 0.8 : r, 0, Math.PI * 2);
-      ctx.fillStyle = (resting || onPath) && !ghost && node.cluster_id != null && node.color ? node.color : color;
-      ctx.fill();
-    }
-    if ((showClusterHue(node, focus) && !dimmed && !isSelected && !isHovered) || isSelected || isHovered || onPath) {
-      ctx.beginPath();
-      ctx.arc(x, y, r + 1.5 / scale, 0, Math.PI * 2);
-      ctx.strokeStyle = isSelected || onPath ? this.theme.selected : isHovered ? this.theme.hover : color;
-      ctx.lineWidth = (isSelected || isHovered || onPath ? 2 : 1.35) / scale;
-      ctx.stroke();
-    }
-    ctx.globalAlpha = 1;
   }
 }

@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **Topic map**: repositories are drawn as avatars ringed in their topic's colour, on topic islands named on the map. Names, then stars and summaries, appear as you zoom in; labels never cover an avatar or each other.
+- **Selection view**: a selected repository's closest neighbours open out around it, and closing returns to the exact view from before.
+- **Ranked bilingual search**: one search across the map, table, and `⌘K`, with Chinese–English synonyms, ranking, and the reason each result matched. `Shift+Enter` shows every match in place.
+- **Details panel**: GitHub / DeepWiki / zRead buttons with `G` / `D` / `Z` shortcuts, a clone command, the author's own description, and a link to every repository in the same language.
+- **Quality evaluation** in `eval/`: labelled queries checked by `pnpm test`, and `node eval/relations.ts` for related repositories and topics.
+
+### Changed
+- Topics are named and coloured more distinctly, and related repositories rely less on generic tags. The first sync after upgrading regroups topics once; old `?cluster=` links follow through `cluster_aliases`.
+- Layout is computed ahead of time by one shared force model (`shared/layout-forces.ts`), and nothing moves at rest.
+- Graph, Data, and Settings share one layout, type scale, and export menu.
+
+### Fixed
+- A server error that answers with an HTML page now shows the error and a retry button instead of "no graph yet".
+- A drag interrupted by a second finger or by the system no longer leaves the layout running.
+
 ## [2.10.1] - 2026-12-21
 
 ### Fixed

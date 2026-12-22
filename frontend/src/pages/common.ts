@@ -1,8 +1,14 @@
 import { html, type Raw } from '../html';
 import { getLang, t } from '../i18n';
 import { icon } from '../icons';
+import { reposToCsv, reposToMarkdown, reposToObsidianCanvas } from '../format';
+import { renderSelect, setSelectValue } from '../select';
+import { site } from '../site';
+import { store } from '../store';
+import type { GraphNode } from '../types';
 import { loadErrorDetail } from '../loadError';
-export { formatInlineCode, highlightMatch, repoNameMarkup, reposToCsv, reposToMarkdown, reposToObsidianCanvas, stripInlineCode } from '../format';
+import type { SearchHit } from '../searchIndex';
+export { formatInlineCode, highlightMatch, repoNameMarkup, stripInlineCode } from '../format';
 
 export const loadingState = (): Raw =>
   html`<div class="center-state loading-delay" role="status"><span class="spinner"></span><span class="muted">${t('common.loading')}</span></div>`;
@@ -25,6 +31,15 @@ export const emptyState = (iconName: string, title: string, hint: string): Raw =
     <p class="muted">${hint}</p>
     <a class="btn btn-primary" href="#/settings">${t('common.sync_now')}</a>
   </div>`;
+
+/** Why a repository is in the results: the tags, name, or summary words that matched. */
+export const searchReasons = (hit: SearchHit | undefined, limit = 3): Raw => {
+  if (!hit?.reasons.length) return html``;
+  const byField = new Map<string, string[]>();
+  for (const { field, text } of hit.reasons.slice(0, limit)) byField.set(field, [...(byField.get(field) ?? []), text]);
+  const comma = getLang() === 'zh' ? '、' : ', ';
+  return html`<span class="search-reasons">${t('search.matched')} ${[...byField].map(([field, texts], i) => html`${i ? ' · ' : ''}<span class="dim">${t(`search.in_${field}`)}</span> ${texts.join(comma)}`)}</span>`;
+};
 
 export const formatDate = (value: string | null | undefined): string => {
   if (!value) return '—';
@@ -67,7 +82,39 @@ export const downloadFile = (filename: string, content: string | Blob, mime: str
   window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 };
 
-/** Copy text to clipboard and animate a spring check icon on the button. */
+export type ExportFormat = 'csv' | 'md' | 'canvas' | 'json';
+const EXPORT_LABELS: Record<ExportFormat, string> = { csv: 'common.export_csv', md: 'common.export_md', canvas: 'common.export_canvas', json: 'common.export_json' };
+
+export const exportRepos = (format: ExportFormat, repos: GraphNode[]): void => {
+  const { data } = store;
+  if (!data || !repos.length) return;
+  const name = `mynebula-stars-${new Date().toISOString().slice(0, 10)}`;
+  if (format === 'csv') downloadFile(`${name}.csv`, reposToCsv(repos, data.clusters), 'text/csv;charset=utf-8');
+  else if (format === 'md') downloadFile(`${name}.md`, reposToMarkdown(repos, data.clusters, site.name), 'text/markdown;charset=utf-8');
+  else if (format === 'canvas') downloadFile(`${name}.canvas`, reposToObsidianCanvas(repos, data.edges, data.clusters), 'application/json;charset=utf-8');
+  else downloadFile(name.replace('stars', 'graph') + '.json', JSON.stringify(data, null, 2), 'application/json;charset=utf-8');
+};
+
+/** The single export control: picking a format downloads it. Handle its `change` event with `readExportMenu`. */
+export const exportMenu = (formats: ExportFormat[]): Raw =>
+  renderSelect({
+    attrs: html`data-export`,
+    className: 'select-action',
+    ariaLabel: t('common.export'),
+    value: '',
+    displayLabel: t('common.export'),
+    options: formats.map((f) => ({ value: f, label: t(EXPORT_LABELS[f]) })),
+  });
+
+/** The chosen format when `target` is the export menu, which then goes back to its resting label. */
+export const readExportMenu = (target: HTMLElement): ExportFormat | null => {
+  if (!(target instanceof HTMLButtonElement) || !target.matches('[data-export]')) return null;
+  const format = target.value as ExportFormat;
+  setSelectValue(target, '', t('common.export'));
+  return format;
+};
+
+/** Copy text to clipboard and swap the button's icon for a check. */
 export const copyWithFeedback = async (text: string, button: HTMLElement): Promise<void> => {
   try {
     await navigator.clipboard.writeText(text);

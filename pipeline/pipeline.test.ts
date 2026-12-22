@@ -4,7 +4,8 @@ import { join } from 'node:path';
 import { gzipSync } from 'node:zlib';
 import { describe, expect, it } from 'vitest';
 
-import { deduplicateNames, detectCommunities, GROUP_ALGO, louvain, matchPrevious, sanitizeClusterName, tagNames } from './cluster.ts';
+import { META_WEIGHTS } from '../shared/graph-contract.ts';
+import { aliasRetired, deduplicateNames, detectCommunities, GROUP_ALGO, louvain, matchPrevious, sanitizeClusterName, tagNames } from './cluster.ts';
 import { adaptiveThreshold, analyze, buildEdges, forEachPair, graphKey, normalizeTag, normalizeTags, scorePairs, tagOverlap, writeSite, type Edge } from './graph.ts';
 import { embeddingText, embedWithSplit, fallbackTags, mapStarredItem, parseSummaryJson, pickReadmeOid, readmeSignal, retryDelayMs, sanitizeHomepage, stripThinkBlocks } from './remote.ts';
 import { applyContentHash, assertAllowedApiHost, assignClusters, cacheDiagnostics, checkApiHosts, contentHash, enrich, legacyContentHash, loadSettings, loadState, markForEnrichment, saveState, shouldReuseClusters, summarizeState, type Repo, type State } from './sync.ts';
@@ -28,8 +29,8 @@ const repo = (id: number, patch: Partial<Repo> = {}): Repo => ({
 
 /**
  * Neighbours a full stable sort would keep. Independent of the pipeline's
- * top-k heap: score, rank, then the same cutoff (best edge always, then
- * anything at or above the sampled threshold, at most 8).
+ * top-k heap: score, rank, then the same cutoff (the best three always, then
+ * anything at or above the sampled threshold, at most 6).
  */
 const stableEdges = (repos: Repo[]): Edge[] => {
   const scores = scorePairs(repos);
@@ -41,9 +42,9 @@ const stableEdges = (repos: Repo[]): Edge[] => {
     const ranked: { j: number; w: number }[] = [];
     for (let j = 0; j < n; j += 1) if (j !== i) ranked.push({ j, w: score[i * n + j] });
     ranked.sort((a, b) => b.w - a.w || a.j - b.j);
-    for (let rank = 0; rank < Math.min(8, ranked.length); rank += 1) {
+    for (let rank = 0; rank < Math.min(6, ranked.length); rank += 1) {
       const { j, w } = ranked[rank];
-      if (w <= 0 || (w < threshold && rank > 0)) break;
+      if (w <= 0 || (w < threshold && rank >= 3)) break;
       const [s, t] = ids[i] < ids[j] ? [ids[i], ids[j]] : [ids[j], ids[i]];
       pairs.set(`${s}:${t}`, [s, t, Math.round(w * 1e4) / 1e4]);
     }
@@ -80,9 +81,13 @@ describe('tags and scores', () => {
     expect(normalizeTags(['RAG, agents'], ['rag', 'Vector DB'])).toEqual(['rag', 'agent', 'vector', 'db']);
   });
 
-  it('weights rare shared tags like the reference formula', () => {
-    expect(tagOverlap(['rag', 'agent', 'llm'], ['rag', 'vector'])).toBeCloseTo(0.5 / (0.5 + 3));
-    expect(tagOverlap([], ['x'])).toBe(0);
+  it('counts a rare shared tag for more than a common one', () => {
+    const stats = { total: 100, counts: { ai: 60, ocr: 3, rag: 20, agent: 20 } };
+    expect(tagOverlap(['ocr', 'rag'], ['ocr', 'agent'], stats)).toBeGreaterThan(tagOverlap(['ai', 'rag'], ['ai', 'agent'], stats));
+    expect(tagOverlap(['ocr'], ['ocr'], stats)).toBeCloseTo(1);
+    expect(tagOverlap([], ['x'], stats)).toBe(0);
+    // A tag that names an Object.prototype member must not read as a count.
+    expect(tagOverlap(['constructor'], ['constructor'], stats)).toBeCloseTo(1);
   });
 
   it('keeps edges undirected and every node attached', () => {
@@ -282,8 +287,9 @@ describe('tags and scores', () => {
     const edges = analyze(state).edges;
     const between = edges.find(([s, t]) => (s === 1 && t === 2) || (s === 2 && t === 1));
     expect(between).toBeDefined();
-    // Same tags and language, no shared list: (0.2 + 0.05) / (0.2 + 0.1 + 0.05).
-    expect(between![2]).toBeCloseTo(0.25 / 0.35, 4);
+    // Same tags and language, no shared list: everything but the list weight.
+    const { tag, list, language } = META_WEIGHTS;
+    expect(between![2]).toBeCloseTo((tag + language) / (tag + list + language), 4);
     expect(edges.some(([s, t]) => (s === 1 && t === 3) || (s === 1 && t === 3))).toBe(false);
   });
 
@@ -524,10 +530,33 @@ describe('clusters', () => {
     expect(matched[1]).toEqual([5, null]);
   });
 
+  it('gives a new group a colour no other group has', () => {
+    const info = (members: number[]) => ({ name: 'x', description: null, keywords: [], members, named_by: 'tags' as const });
+    const previous = { '1': info([1, 2, 3]), '12': info([4, 5, 6]) };
+    const ids = matchPrevious([new Set([1, 2, 3]), new Set([20, 21, 22])], previous).map(([id]) => id);
+    expect(ids).toEqual([1, 14]);
+    expect(matchPrevious([new Set([20, 21, 22])], {}, [7]).map(([id]) => id)).toEqual([8]);
+  });
+
+  it('follows a retired group to where its repos went, across several runs', () => {
+    const [most, rest] = [{ members: [1, 2, 3, 4, 5, 9] }, { members: [6, 7] }];
+    const first = aliasRetired({ '0': { members: [1, 2, 3, 4, 5, 6] } }, { '1': most, '2': rest });
+    expect(first).toEqual({ '0': [1] });
+    expect(aliasRetired({ '1': most, '2': rest }, { '2': rest, '3': most }, first)).toEqual({ '0': [3], '1': [3] });
+    // Split evenly, the old link opens both halves.
+    expect(aliasRetired({ '0': { members: [1, 2, 6, 7] } }, { '1': most, '2': rest })).toEqual({ '0': [1, 2] });
+    expect(aliasRetired({ '1': { members: [1] } }, { '1': { members: [1] } })).toEqual({});
+  });
+
+  it('names a group by topics, not languages, and adds what the first word leaves out', () => {
+    const group = [['rust', 'ocr', 'pdf'], ['rust', 'ocr', 'pdf'], ['rust', 'ocr', 'pdf'], ['rust', 'speech'], ['rust', 'speech']];
+    expect(tagNames([group, [['cli']]], [['Rust'], ['Go']])[0][0]).toBe('OCR / Speech');
+  });
+
   it('names groups by distinctive tags and de-duplicates', () => {
     const named = tagNames([[['llm', 'rag'], ['llm', 'rag', 'vector-db']], [['llm', 'cli'], ['cli', 'rust']]], [['Python', 'Python'], ['Rust', 'Go']]);
-    expect(named[0][0]).toBe('Rag / Llm');
-    expect(named[1][0].startsWith('Cli')).toBe(true);
+    expect(named[0][0]).toBe('RAG');
+    expect(named[1][0].startsWith('CLI')).toBe(true);
     expect(sanitizeClusterName('  Dev 工具集 ')).toBe('Dev 工具');
     const entries = deduplicateNames([
       { name: 'Tools', keywords: ['cli'], members: [1, 2, 3] },

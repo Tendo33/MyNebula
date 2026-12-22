@@ -2,14 +2,17 @@ import { describe, expect, it } from 'vitest';
 
 import { buildAdjacency, emptyFilters, facetNodes, filterNodes, hasActiveFilters, recentTimelineRange, timelineFacets } from './filters';
 import { buildWeightedAdjacency, findShortestPath, pathEdgeSet } from './graph/path';
-import { monthsFromTimeRange, readGraphLink, sharedViewParams, timeRangeFromMonths, writeGraphLink } from './graph/route';
-import { buildOverviewLinks, canvasTheme, classifyLink, convexHull, hexAlpha, nodeColor, nodeRadius, upgradeClusterColor, CLUSTER_PALETTE, COLORS, type FocusContext } from './graph/style';
+import { currentClusters, monthsFromTimeRange, readGraphLink, sharedViewParams, timeRangeFromMonths, writeGraphLink } from './graph/route';
+import { egoLayout, settleEgo } from './graph/ego';
+import { BoxGrid, placeLabel, placeTheme } from './graph/labels';
+import { buildOverviewLinks, readableInk, upgradeClusterColor, CLUSTER_PALETTE } from './graph/style';
 import { filterRepos, nextSort, pageContaining, readLanguages, readLists, readMonth, readPage, readPageSize, readSort, clusterFacetCounts, sortRepos, starMonth, writeLists } from './pages/dataQuery';
 import { formatInlineCode, highlightMatch, repoNameMarkup, reposToCsv, reposToMarkdown, reposToObsidianCanvas, stripInlineCode } from './format';
 import { loadErrorDetail } from './loadError';
 import { boundarySelectIndex, computeSelectPlacement, matchSelectTypeahead, renderSelect, stepSelectIndex, type SelectOption } from './select';
-import { buildLanguageFacets, buildTagFacets, detailTopicLabels, extractHighlightTerms, isOperatorOnlyQuery, matchesRepoSearch, normalizeTag, paletteTarget, parseStarsThreshold, rankRepoMatch } from './search';
-import type { GraphNode } from './types';
+import { buildLanguageFacets, buildTagFacets, detailTopicLabels, isOperatorOnlyQuery, normalizeTag, paletteTarget, parseStarsThreshold } from './search';
+import { createRepoSearch, queryTerms } from './searchIndex';
+import type { ClusterInfo, GraphNode } from './types';
 
 const node = (id: number, patch: Partial<GraphNode> = {}): GraphNode => ({
   id,
@@ -22,6 +25,8 @@ const node = (id: number, patch: Partial<GraphNode> = {}): GraphNode => ({
   star_list_ids: [],
   ...patch,
 });
+
+const matchesRepoSearch = (repo: GraphNode, query: string) => createRepoSearch([repo])(query).has(repo.id);
 
 describe('search', () => {
   it('matches across text fields and supports stars:>N', () => {
@@ -41,7 +46,7 @@ describe('search', () => {
       { label: 'cli', filterable: true },
       { label: 'agent', filterable: false },
     ]);
-    expect(detailTopicLabels(['a', 'b', 'c', 'd', 'e'], []).map((item) => item.label)).toEqual(['a', 'b', 'c', 'd']);
+    expect(detailTopicLabels([...'abcdefghij'], []).map((item) => item.label)).toEqual([...'abcdefgh']);
   });
 
   it('pools ai tags and topics into one facet without double-counting per repo', () => {
@@ -68,12 +73,22 @@ describe('search', () => {
     expect(matchesRepoSearch(repo, 'stars:>2000 python')).toBe(false);
   });
 
+  it('splits Chinese questions, drops filler, and says why a repo matched', () => {
+    expect(queryTerms('怎么把 PDF 转成 markdown').map((term) => term.text)).toEqual(['pdf', '转成', 'markdown']);
+    // Filler alone is still a query.
+    expect(queryTerms('怎么').map((term) => term.text)).toEqual(['怎么']);
+    const asr = node(1, { ai_tags: ['语音识别'], ai_summary: '实时字幕服务' });
+    const other = [2, 3, 4, 5].map((id) => node(id, { ai_summary: '网页抓取' }));
+    const hits = createRepoSearch([asr, ...other])('speech to text');
+    expect([...hits.keys()]).toEqual([1]);
+    expect(hits.get(1)?.reasons).toEqual([{ field: 'tag', text: '语音识别' }]);
+  });
+
   it('ranks exact and prefix name matches above description-only hits', () => {
     const exact = node(1, { name: 'rag', full_name: 'a/rag' });
     const prefix = node(2, { name: 'rag-anything', full_name: 'b/rag-anything' });
     const descOnly = node(3, { name: 'storage', full_name: 'c/storage', description: 'fast storage' });
-    expect(rankRepoMatch(exact, 'rag')).toBeGreaterThan(rankRepoMatch(prefix, 'rag'));
-    expect(rankRepoMatch(prefix, 'rag')).toBeGreaterThan(rankRepoMatch(descOnly, 'rag'));
+    expect([...createRepoSearch([descOnly, prefix, exact])('rag').keys()]).toEqual([1, 2, 3]);
   });
 
   it('supports power search operators, ranges, aliases, flags, and negation', () => {
@@ -100,7 +115,7 @@ describe('search', () => {
     expect(matchesRepoSearch(repo, 'is:active')).toBe(false);
     expect(matchesRepoSearch(repo, 'toolkit -rust')).toBe(true);
     expect(matchesRepoSearch(repo, 'toolkit -server')).toBe(false);
-    expect(extractHighlightTerms('lang:ts stars:>100 -python mcp toolkit')).toEqual(['mcp', 'toolkit']);
+    expect(queryTerms('lang:ts stars:>100 -python mcp toolkit').map((term) => term.text)).toEqual(['mcp', 'toolkit']);
     expect(isOperatorOnlyQuery('lang:ts stars:>100')).toBe(true);
     expect(isOperatorOnlyQuery('lang:ts mcp')).toBe(false);
     expect(buildLanguageFacets(Array.from({ length: 12 }, (_, i) => node(i + 1, { language: `Lang${i}` })), Infinity)).toHaveLength(12);
@@ -162,13 +177,23 @@ describe('graph filters', () => {
     expect(filterNodes(listed, [], { ...emptyFilters(), lists: new Set(['beta']) }, new Map()).map((n) => n.id)).toEqual([1, 2]);
   });
 
-  it('counts a facet without its own selection or the search box', () => {
-    const filters = { ...emptyFilters(), languages: new Set(['Rust']), clusters: new Set([1]), query: 'zzz' };
-    expect(facetNodes(nodes, timeline, filters, 'clusters').map((n) => n.id)).toEqual([2]);
-    expect(facetNodes(nodes, timeline, filters, 'languages').map((n) => n.id)).toEqual([1]);
+  it('opens a retired cluster link on the clusters its repos moved to', () => {
+    const cluster = (id: number) => ({ id }) as ClusterInfo;
+    const data = { clusters: [cluster(3), cluster(4)], cluster_aliases: { '0': [4, 3], '1': [9] } };
+    expect(currentClusters([3], data)).toEqual([3]);
+    expect(currentClusters([0, 3], data)).toEqual([4, 3]);
+    expect(currentClusters([1, 7], data)).toEqual([]);
   });
 
-  it('counts timeline months without the selected window or the search box', () => {
+  it('counts a facet inside the search but without its own selection', () => {
+    const all = new Map(nodes.map((n) => [n.id, true]));
+    const filters = { ...emptyFilters(), languages: new Set(['Rust']), clusters: new Set([1]), query: 'zzz' };
+    expect(facetNodes(nodes, timeline, filters, 'clusters', all).map((n) => n.id)).toEqual([2]);
+    expect(facetNodes(nodes, timeline, filters, 'clusters', new Map([[1, true]]))).toEqual([]);
+    expect(facetNodes(nodes, timeline, filters, 'languages', all).map((n) => n.id)).toEqual([1]);
+  });
+
+  it('counts timeline months inside the search but without the selected window', () => {
     const filters = { ...emptyFilters(), languages: new Set(['Go']), timeRange: [0, 0] as [number, number], query: 'zzz' };
     const facets = timelineFacets(
       [
@@ -178,6 +203,7 @@ describe('graph filters', () => {
       ],
       timeline,
       filters,
+      new Map([[1, true], [2, true], [3, true]]),
     );
     expect(facets.map((facet) => facet.count)).toEqual([1, 1]);
     expect(facets[0]?.topLanguages).toEqual(['Go']);
@@ -221,59 +247,94 @@ describe('graph filters', () => {
   });
 });
 
-describe('graph style', () => {
-  const ctx: FocusContext = {
-    selectedId: 1,
-    hover: null,
-    neighbors: new Set([3]),
-    visible: new Set([1, 2, 3, 4]),
-  };
-
-  it('colors by focus: selected, linked neighbour, dimmed cluster-mate, ghost', () => {
-    expect(nodeColor({ id: 1, cluster_id: 7, color: '#f00' }, ctx)).toBe('#f00');
-    expect(nodeColor({ id: 2, cluster_id: 7, color: '#f00' }, ctx)).toBe(COLORS.NODE_DIM);
-    expect(nodeColor({ id: 3, cluster_id: 9, color: '#0f0' }, ctx)).toBe('#0f0');
-    expect(nodeColor({ id: 4, cluster_id: 9, color: '#0f0' }, ctx)).toBe(COLORS.NODE_DIM);
-    expect(nodeColor({ id: 5, cluster_id: 9, color: '#0f0' }, ctx)).toBe(COLORS.GHOST_NODE);
-    const hovering = { ...ctx, selectedId: undefined, neighbors: new Set<number>(), hover: { id: 1, cluster_id: 7 } };
-    expect(nodeColor({ id: 2, cluster_id: 7, color: '#f00' }, hovering)).toBe('#f00');
-  });
-
-  it('shows only the backbone when nothing is focused', () => {
+describe('graph map', () => {
+  it('keeps only the strongest link of each repository at rest', () => {
     const links = [
       { sourceId: 1, targetId: 2, weight: 0.9 },
       { sourceId: 2, targetId: 3, weight: 0.8 },
       { sourceId: 1, targetId: 3, weight: 0.1 },
     ];
-    const overview = buildOverviewLinks(links);
-    expect(overview.has(links[2])).toBe(false);
-    const idle = { ...ctx, selectedId: undefined, neighbors: new Set<number>(), showTrajectories: true, clusterOf: new Map() };
-    expect(classifyLink(links[2], idle, false)).toBe('hidden');
-    expect(classifyLink(links[0], idle, true)).toBe('default');
-    expect(classifyLink(links[0], { ...idle, showTrajectories: false }, true)).toBe('hidden');
+    expect([...buildOverviewLinks(links)]).toEqual([links[0], links[1]]);
   });
 
-  it('keeps radius within bounds and hulls convex', () => {
-    expect(nodeRadius(0)).toBe(5);
-    expect(nodeRadius(10 ** 9)).toBe(30);
-    const hull = convexHull([
-      { x: 0, y: 0 },
-      { x: 2, y: 0 },
-      { x: 1, y: 1 },
-      { x: 2, y: 2 },
-      { x: 0, y: 2 },
-    ]);
-    expect(hull).toHaveLength(4);
-  });
-
-  it('upgrades legacy pastel cluster hues and switches canvas tokens for dark mode', () => {
+  it('gives colours from older data files their current counterpart', () => {
     expect(upgradeClusterColor('#FFEAA7', 3)).toBe(CLUSTER_PALETTE[4]);
+    expect(upgradeClusterColor('#ea580c', 0)).toBe(CLUSTER_PALETTE[6]);
     expect(upgradeClusterColor('#123456', 0)).toBe('#123456');
-    expect(hexAlpha('#2563EB', 0.5)).toBe('#2563EB80');
-    expect(hexAlpha('rgb(0,0,0)', 0.5)).toBe('transparent');
-    expect(canvasTheme(false).selected).toBe('#0070f3');
-    expect(canvasTheme(true).selected).toBe('#47a8ff');
-    expect(canvasTheme(true).ghostNode).not.toBe(canvasTheme(false).ghostNode);
+  });
+
+  it('darkens or lightens every group hue until its name is readable', () => {
+    const lum = (css: string) => {
+      const [r, g, b] = (css.match(/\d+/g) ?? []).map((v) => Number(v) / 255).map((v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4));
+      return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    };
+    for (const color of CLUSTER_PALETTE) {
+      expect((lum('rgb(250, 250, 250)') + 0.05) / (lum(readableInk(color, false)) + 0.05)).toBeGreaterThanOrEqual(4.5);
+      expect((lum(readableInk(color, true)) + 0.05) / (lum('rgb(10, 10, 10)') + 0.05)).toBeGreaterThanOrEqual(4.5);
+    }
+  });
+
+  it('places a label on the first free side and leaves it out when none is free', () => {
+    const grid = new BoxGrid();
+    const node = { x: 0, y: 0, r: 5, w: 40, h: 16 };
+    expect(placeLabel(grid, node)?.side).toBe('right');
+    grid.add({ x0: 8, y0: -10, x1: 60, y1: 6 });
+    expect(placeLabel(grid, node)?.side).toBe('below');
+    expect(placeLabel(grid, node, { previous: 'left' })?.side).toBe('left');
+    grid.add({ x0: -100, y0: -100, x1: 100, y1: 100 });
+    expect(placeLabel(grid, node)).toBeNull();
+  });
+
+  it('moves a group name to the side that covers no repository', () => {
+    const grid = new BoxGrid();
+    const island = { x0: 0, y0: 0, x1: 100, y1: 100 };
+    expect(placeTheme(grid, island, 60, 20, [])?.y1).toBeLessThanOrEqual(0);
+    grid.add({ x0: -50, y0: -60, x1: 150, y1: 0 });
+    expect(placeTheme(grid, island, 60, 20, [])?.y0).toBeGreaterThanOrEqual(100);
+    // Nowhere clear: no name rather than one on top of an avatar.
+    grid.add({ x0: -500, y0: -500, x1: 600, y1: 600 });
+    expect(placeTheme(grid, island, 60, 20, [])).toBeNull();
+  });
+
+  it('keeps avatars and names around a selection apart, dropping the weakest where there is no room', () => {
+    const size = { half: 40, top: 12, bottom: 34 };
+    const slot = (dx: number, dy: number) => ({ dx, dy, hop: 1 as const, via: 1 });
+    const all = () => new Map([[2, slot(5, 0)], [3, slot(6, 1)], [4, slot(-5, 0)], [5, slot(0, 5)]]);
+    const apart = (slots: Map<number, { dx: number; dy: number }>) => {
+      const at = [{ dx: 0, dy: 0 }, ...slots.values()];
+      return at.every((a, i) => at.slice(i + 1).every((b) => Math.abs(a.dx - b.dx) >= 80 || Math.abs(a.dy - b.dy) >= 46));
+    };
+    const roomy = all();
+    settleEgo(roomy, size, () => size, { x0: -200, y0: -120, x1: 200, y1: 120 });
+    expect(roomy.size).toBe(4);
+    expect(apart(roomy)).toBe(true);
+    const tight = all();
+    settleEgo(tight, size, () => size, { x0: -130, y0: -20, x1: 130, y1: 40 });
+    expect([...tight.keys()]).toEqual([2, 3]);
+    expect(apart(tight)).toBe(true);
+  });
+
+  it('spreads a selection around the stage and borrows second-step neighbours when links are few', () => {
+    const near: Record<number, { id: number; weight: number }[]> = {
+      1: [{ id: 2, weight: 0.8 }],
+      2: [{ id: 1, weight: 0.8 }, { id: 3, weight: 0.6 }, { id: 4, weight: 0.5 }, { id: 5, weight: 0.4 }],
+    };
+    const layout = (id: number, links = near) =>
+      egoLayout({ selectedId: id, linksOf: (n) => links[n] ?? [], positionOf: (n) => ({ x: n * 10, y: n % 3 }), width: 900, height: 600 });
+    const sparse = layout(1);
+    expect(sparse.get(2)?.hop).toBe(1);
+    expect([3, 4, 5].map((id) => sparse.get(id)?.via)).toEqual([2, 2, 2]);
+    const xs = [...sparse.values()].map((s) => s.dx);
+    expect(Math.max(...xs) - Math.min(...xs)).toBeGreaterThan(450);
+
+    const many = { 1: Array.from({ length: 30 }, (_, i) => ({ id: i + 2, weight: 1 - i / 40 })) };
+    const dense = [...layout(1, many)];
+    expect(dense.length).toBe(22);
+    for (const [id, s] of dense) {
+      expect(Math.abs(s.dx)).toBeLessThanOrEqual(450.01);
+      expect(Math.abs(s.dy)).toBeLessThanOrEqual(300.01);
+      for (const [other, o] of dense) if (other !== id) expect(Math.hypot(s.dx - o.dx, s.dy - o.dy)).toBeGreaterThan(60);
+    }
   });
 });
 
@@ -302,7 +363,7 @@ describe('data page query', () => {
     const listed = [node(1, { star_list_ids: ['alpha'] }), node(2, { star_list_ids: ['beta'] })];
     expect(filterRepos(listed, { ...base, lists: new Set(['beta']) }).map((n) => n.id)).toEqual([2]);
     expect(filterRepos(nodes, { ...base, query: 'vector' })).toEqual([]);
-    expect(filterRepos(nodes, { ...base, query: 'vector' }, new Map([[1, 'vector store']])).map((n) => n.id)).toEqual([1]);
+    expect(filterRepos(nodes, { ...base, query: 'vector' }, new Map([[1, true]])).map((n) => n.id)).toEqual([1]);
     expect([...clusterFacetCounts(nodes, { ...base, languages: new Set(['Go']), clusters: new Set([1]) })]).toEqual([[0, 1]]);
   });
 

@@ -78,6 +78,8 @@ export interface GraphPayload {
   edges: GraphEdge[];
   clusters: ClusterInfo[];
   cluster_edges?: ClusterEdge[];
+  /** Retired cluster id -> the clusters its repos moved to, so old links keep working. */
+  cluster_aliases?: Record<string, number[]>;
   star_lists: StarListInfo[];
   timeline: TimelinePoint[];
 }

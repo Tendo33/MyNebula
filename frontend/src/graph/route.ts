@@ -1,3 +1,5 @@
+import type { GraphPayload } from '../types';
+
 export interface GraphLink {
   nodeId: number | null;
   clusters: number[];
@@ -29,6 +31,12 @@ export const writeCsvParam = (params: URLSearchParams, plural: string, singular:
   const list = [...new Set(values)].sort();
   if (list.length === 1) params.set(singular, list[0]);
   else if (list.length > 1) params.set(plural, list.join(','));
+};
+
+/** Clusters a link points at today: known ids stay, retired ids open where their repos went. */
+export const currentClusters = (ids: Iterable<number>, data: Pick<GraphPayload, 'clusters' | 'cluster_aliases'>): number[] => {
+  const known = new Set(data.clusters.map((c) => c.id));
+  return [...new Set([...ids].flatMap((id) => (known.has(id) ? [id] : (data.cluster_aliases?.[id] ?? []))))].filter((id) => known.has(id));
 };
 
 export const readGraphLink = (params: URLSearchParams): GraphLink => {
