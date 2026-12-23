@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **Recap**: a new tab that replays how the map grew, star by star, with a scrubber to stop at any month. For everything or a single year it shows the leading topic of each year, how interests moved between topics, where each topic began, and old stars worth another look because they sit next to something you starred lately. “Save image” makes a picture to share.
 - **Compare**: put up to four repositories side by side — what each is, the tags only it has, stars, last commit, language, topic — from “Compare” beside a repository's related list or “Compare top 3” in search results. The page has its own link to share.
 - **Search by time**: “去年收藏的 agent”, “agents starred last month”, “2025年6月”, or “not updated in 6 months” narrow results by when you starred a repository or when it was last updated. The page says which dates it used, the search dialog offers examples, and `starred:2025-06` / `updated:<2025` do the same as operators.
 - **Pick a year on the timeline**: the years under the bars are buttons, so one tap narrows the map to a year. Tapping it again clears it.
@@ -17,6 +18,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - On the Data page, the first click on Stars, Starred, or Last commit puts the largest or newest first.
 
 ### Fixed
+- On a phone, topic names near the edge of the map are moved inwards instead of being cut off.
 - Clicking a bar on the timeline selects that month. It used to select a neighbouring month for more than half of the bars.
 - On the Graph page, Back undoes one step at a time — a repository, a followed relation, a filter — and returns to the view from before, instead of leaving the page.
 - On the Data page, Back closes an open repository, or returns to the one you came from, instead of leaving the page.

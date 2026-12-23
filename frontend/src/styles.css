@@ -295,7 +295,7 @@ button.badge[aria-pressed='true'] { background: var(--selected); color: var(--te
 .wordmark { display: inline-flex; align-items: center; min-height: 1.5rem; gap: 0.5rem; font-weight: 600; letter-spacing: -0.02em; }
 .wordmark-mark { width: 1.25rem; height: 1.25rem; border-radius: 5px; flex-shrink: 0; }
 .tabs-nav { display: flex; align-self: stretch; margin-bottom: -1px; gap: 1.25rem; }
-.tabs-nav a { display: flex; align-items: center; color: var(--text-muted); }
+.tabs-nav a { display: flex; align-items: center; color: var(--text-muted); white-space: nowrap; }
 .tabs-nav a:hover, .tabs-nav a[aria-current='page'] { color: var(--text); }
 .tabs-nav a[aria-current='page'] { font-weight: 500; box-shadow: inset 0 -2px 0 var(--text); }
 .search-hint {
@@ -717,6 +717,44 @@ th[aria-sort='ascending'] .sort-chev { transform: rotate(180deg); }
   background: var(--bg-hover); font: 14px/1.5 var(--mono);
 }
 
+/* ---- recap -------------------------------------------------------------- */
+.recap-page { flex: 1; min-height: 0; overflow-y: auto; }
+.recap-inner { width: 100%; max-width: 72rem; margin: 0 auto; padding: 1.5rem var(--gutter) 4rem; }
+.recap-title { display: flex; flex-wrap: wrap; align-items: center; gap: 0.75rem 1.25rem; }
+.recap-save { margin-left: auto; }
+.recap-headline { margin-top: 0.75rem; font-size: 16px; line-height: 1.6; }
+.recap-topic { font-weight: 500; }
+.recap-matrix .recap-topic { display: inline-flex; align-items: baseline; }
+.recap-matrix .recap-topic .dot { flex-shrink: 0; }
+.recap-topic .dot { display: inline-block; margin-right: 0.375rem; vertical-align: 0.0625rem; }
+.recap-topic:hover { text-decoration: underline; text-underline-offset: 3px; }
+.recap-path { display: flex; flex-wrap: wrap; gap: 0.25rem 1.75rem; margin: 0.5rem 0 0; padding: 0; list-style: none; }
+.recap-path li { display: flex; align-items: center; gap: 0.5rem; }
+.recap-status:not(:empty) { margin-top: 0.5rem; }
+.recap-stage { position: relative; height: clamp(20rem, 58svh, 40rem); margin-top: 1rem; overflow: hidden; }
+/* The map is a picture here: the page keeps the wheel and the swipe. */
+.recap-stage .graph-host, .recap-stage canvas { pointer-events: none; }
+.recap-now { position: absolute; top: 0; left: 0; display: flex; align-items: baseline; gap: 0.625rem; padding: 0.25rem 0.5rem 0.25rem 0; background: var(--bg); }
+.recap-now strong { font-size: 20px; font-weight: 600; letter-spacing: -0.02em; }
+.recap-controls { display: flex; align-items: center; gap: 0.75rem; margin-top: 0.75rem; }
+.recap-controls input { flex: 1; min-width: 0; height: 1.5rem; margin: 0; accent-color: var(--text); }
+.recap-section { display: flex; flex-direction: column; gap: 0.5rem; margin-top: 2rem; padding-top: 1.5rem; border-top: 1px solid var(--border); }
+.recap-section h2 { font-size: 16px; }
+.recap-scroll { overflow-x: auto; }
+.recap-matrix { width: 100%; border-collapse: collapse; table-layout: fixed; }
+.recap-matrix :is(th, td) { height: 2.25rem; padding: 0; font-weight: 400; text-align: center; }
+.recap-matrix thead :is(th, td) { height: 1.75rem; color: var(--text-dim); font-size: 12px; }
+.recap-matrix :is(th[scope='row'], thead td) { width: 13rem; padding-right: 0.75rem; text-align: left; }
+.recap-matrix td a { display: flex; align-items: center; justify-content: center; gap: 0.375rem; height: 100%; border-radius: var(--radius); }
+.recap-matrix td a:hover { background: var(--bg-hover); }
+.recap-dot { width: var(--size); height: var(--size); flex-shrink: 0; border-radius: 50%; background: var(--dot, var(--text-dim)); }
+.is-years .recap-dot + span { min-width: 1rem; text-align: left; }
+.recap-list { margin: 0; padding: 0; list-style: none; }
+.recap-list .related-item { margin: 0 -0.5rem; width: calc(100% + 1rem); }
+.recap-first { display: grid; grid-template-columns: 8.5rem 14rem minmax(0, 1fr); gap: 0.75rem; min-height: 2rem; align-items: center; }
+.recap-first > a:last-child { color: var(--text-muted); }
+.recap-first > a:last-child:hover { color: var(--text); text-decoration: underline; text-underline-offset: 3px; }
+
 /* ---- compare ------------------------------------------------------------ */
 .compare-page { flex: 1; min-height: 0; overflow-y: auto; }
 .compare-inner { display: flex; flex-direction: column; gap: 1rem; width: 100%; max-width: 80rem; margin: 0 auto; padding: 1.5rem var(--gutter) 3rem; }
@@ -828,6 +866,12 @@ html[lang='zh'] .compare-summary { line-height: 1.7; }
   .compare :is(th, td) { padding: 0 0.75rem 0.875rem 0; border-top: 0; }
   .compare-label { display: table-row; }
   .compare .compare-label td { padding: 0.625rem 0 0.25rem; border-top: 1px solid var(--border); color: var(--text-dim); font-size: 12px; }
+  .recap-title .toggle-group { order: 3; flex-basis: 100%; }
+  .recap-path { flex-direction: column; }
+  .recap-stage { height: 48svh; }
+  .recap-matrix :is(th[scope='row'], thead td) { width: 8.5rem; padding-right: 0.375rem; }
+  .recap-first { grid-template-columns: 6rem minmax(0, 1fr); gap: 0 0.75rem; padding: 0.375rem 0; }
+  .recap-first > a:last-child { grid-column: 2; }
   .compare-repo { flex-wrap: wrap; gap: 0.375rem; }
   .compare-name { order: 1; flex-basis: 100%; }
   .compare-repo .btn { margin-left: auto; }
@@ -876,3 +920,7 @@ html[lang='zh'] .compare-summary { line-height: 1.7; }
   .loading-delay { opacity: 1; }
   .spinner { animation: spin 2.5s linear infinite !important; }
 }
+
+/* Four tabs and a wordmark do not fit the narrowest phones; the mark still names the site and leads home. */
+@media (max-width: 359px) { .wordmark span { display: none; } }
+@media (max-width: 429px) { html[lang='en'] .wordmark span { display: none; } }

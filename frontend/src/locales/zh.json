@@ -127,7 +127,38 @@
     "data": "数据",
     "graph": "图谱",
     "label": "页面",
-    "settings": "设置"
+    "settings": "设置",
+    "recap": "回顾"
+  },
+  "recap": {
+    "title_all": "星图回顾",
+    "title_year": "{{year}} 年回顾",
+    "all": "全部",
+    "period": "回顾的时间",
+    "headline_all": "{{count}} 个仓库，从 {{from}}到 {{to}}",
+    "headline_shift": "重心从 {{was}} 移到了 {{now}}",
+    "headline_same": "重心仍是 {{now}}",
+    "headline_first": "从 {{now}} 开始",
+    "starred": "收藏了 {{count}} 个仓库",
+    "path": "每年最关注的主题",
+    "play": "重放星图的成长",
+    "pause": "暂停",
+    "scrub": "时间",
+    "map_label": "星图随时间长成的样子",
+    "save": "保存图片",
+    "saving": "正在生成…",
+    "save_failed": "没能生成图片，请再试一次。",
+    "interests": "兴趣怎么变的",
+    "interests_hint": "圆点越大，收藏越多。点一下，在图谱上看是哪些仓库。",
+    "busiest": "收藏最多的是 {{month}}，{{count}} 个。",
+    "opened": "新开的方向",
+    "opened_all": "每个主题从哪颗星开始",
+    "rediscover": "值得回头看",
+    "rediscover_hint": "一年多以前收藏、现在还在更新，又和最近收藏的仓库很近。",
+    "because": "{{date}} 收藏 · 与最近收藏的 {{repo}} 相近",
+    "card_topics": "收藏最多的主题",
+    "empty": "这里会讲述收藏是怎么一步步变化的。先同步星标，就能看到。",
+    "empty_title": "还没有可以回顾的收藏"
   },
   "repoDetails": {
     "archived": "已归档",
@@ -227,7 +258,8 @@
     "in_language": "语言",
     "in_summary": "简介",
     "show_all_graph": "在图谱中显示全部 {{count}} 个匹配",
-    "show_all_data": "在表格中显示全部 {{count}} 个匹配"
+    "show_all_data": "在表格中显示全部 {{count}} 个匹配",
+    "action_recap": "回顾星图是怎么长成的"
   },
   "settings": {
     "appearance": "外观",

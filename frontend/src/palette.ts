@@ -70,6 +70,7 @@ const buildActions = (): ActionDef[] => {
   const defs: [string, string, string, string, () => void][] = [
     ['go-graph', 'search.action_graph', 'graph map home nebula 图谱 首页 星云', 'network', () => navigate('/')],
     ['go-data', 'search.action_data', 'data table list csv 数据 表格 列表', 'table', () => navigate('/data')],
+    ['go-recap', 'search.action_recap', 'recap review year history replay timeline 回顾 年度 总结 重放 历史', 'history', () => navigate('/recap')],
     ['go-settings', 'search.action_settings', 'settings config site appearance 设置 配置 外观', 'sliders', () => navigate('/settings')],
     ['toggle-theme', nextTheme === 'dark' ? 'search.action_theme_dark' : 'search.action_theme_light', `theme dark light mode appearance 主题 深色 浅色 暗黑 ${getTheme()}`, nextTheme === 'dark' ? 'moon' : 'sun', () => setTheme(nextTheme)],
     ['toggle-lang', nextLang === 'zh' ? 'search.action_lang_zh' : 'search.action_lang_en', 'language english chinese zh en 语言 中文 英文', 'globe', () => setLang(nextLang)],
@@ -308,7 +309,7 @@ export const initPalette = (): void => {
         ${topLangs.length ? html`<div class="palette-group"><span class="eyebrow">${t('search.quick_languages')}</span><div class="chips">${topLangs.map(([l, c]) => html`<button class="chip chip-accent" data-act="fill" data-value="${l}">${icon('code')}${l}<span class="chip-count tabular">${c}</span></button>`)}</div></div>` : ''}
         ${topTags.length ? html`<div class="palette-group"><span class="eyebrow">${t('search.quick_tags')}</span><div class="chips">${topTags.map(([tag, c]) => html`<button class="chip chip-accent" data-act="fill" data-value="${tag}">${icon('tag')}${tag}<span class="chip-count tabular">${c}</span></button>`)}</div></div>` : ''}
         <div class="palette-group"><span class="eyebrow">${t('search.quick_stars')}</span><div class="chips">${STAR_RANGES.map((min) => html`<button class="chip chip-accent" data-act="stars" data-value="${min}">${icon('star')}${min / 1000}k+</button>`)}</div></div>
-        <div class="palette-group"><span class="eyebrow">${t('search.quick_actions')}</span><div class="chips">${buildActions().slice(0, 5).map((a) => html`<button class="chip chip-accent" data-act="run-action" data-id="${a.id}">${icon(a.iconName)}${a.title}</button>`)}</div></div>
+        <div class="palette-group"><span class="eyebrow">${t('search.quick_actions')}</span><div class="chips">${buildActions().slice(0, 6).map((a) => html`<button class="chip chip-accent" data-act="run-action" data-id="${a.id}">${icon(a.iconName)}${a.title}</button>`)}</div></div>
       </div>`.value;
       syncSelection();
       return;

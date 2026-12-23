@@ -127,7 +127,38 @@
     "data": "Data",
     "graph": "Graph",
     "label": "Pages",
-    "settings": "Settings"
+    "settings": "Settings",
+    "recap": "Recap"
+  },
+  "recap": {
+    "title_all": "How the map grew",
+    "title_year": "{{year}} in stars",
+    "all": "All",
+    "period": "Period",
+    "headline_all": "{{count}} repositories, {{from}} to {{to}}",
+    "headline_shift": "The focus moved from {{was}} to {{now}}",
+    "headline_same": "The focus stayed on {{now}}",
+    "headline_first": "It started with {{now}}",
+    "starred": "{{count}} repositories starred",
+    "path": "Leading topic of each year",
+    "play": "Replay how the map grew",
+    "pause": "Pause",
+    "scrub": "Time",
+    "map_label": "The map as it grew over time",
+    "save": "Save image",
+    "saving": "Preparing…",
+    "save_failed": "The image could not be made. Please try again.",
+    "interests": "How interests changed",
+    "interests_hint": "A larger dot means more stars. Select one to see the repositories on the map.",
+    "busiest": "The busiest month was {{month}}, with {{count}}.",
+    "opened": "New directions",
+    "opened_all": "Where each topic began",
+    "rediscover": "Worth another look",
+    "rediscover_hint": "Starred over a year ago, still maintained, and close to something starred lately.",
+    "because": "Starred {{date}} · close to {{repo}}, starred lately",
+    "card_topics": "Most starred topics",
+    "empty": "This page tells how a collection changed over time. Sync your stars to see it.",
+    "empty_title": "Nothing to look back on yet"
   },
   "repoDetails": {
     "archived": "Archived",
@@ -227,7 +258,8 @@
     "in_language": "language",
     "in_summary": "summary",
     "show_all_graph": "Show all {{count}} matches on the graph",
-    "show_all_data": "Show all {{count}} matches in the table"
+    "show_all_data": "Show all {{count}} matches in the table",
+    "action_recap": "See how the map grew"
   },
   "settings": {
     "appearance": "Appearance",
