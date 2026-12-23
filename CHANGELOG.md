@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - On the Data page, the first click on Stars, Starred, or Last commit puts the largest or newest first.
 
 ### Fixed
+- On the Graph page, Back undoes one step at a time — a repository, a followed relation, a filter — and returns to the view from before, instead of leaving the page.
 - On the Data page, Back closes an open repository, or returns to the one you came from, instead of leaving the page.
 
 ## [2.11.0] - 2026-12-23

@@ -43,7 +43,7 @@ export const openedFrom = (): string | undefined => (history.state as EntryState
 export const mirror = (path: string, params: URLSearchParams | Record<string, string>, push = false): void => {
   const target = href(path, params);
   if (target === location.hash || (target === '#/' && !location.hash)) return;
-  if (push) history.pushState({ from: location.hash } satisfies EntryState, '', target);
+  if (push) history.pushState({ from: location.hash || '#/' } satisfies EntryState, '', target);
   else history.replaceState(history.state, '', target);
   emitLocation(currentRoute());
 };
