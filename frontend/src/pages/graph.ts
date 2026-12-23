@@ -4,6 +4,7 @@ import { focusRelatedItem, focusRelatedTab, moveRelatedItem, moveRelatedTab, ope
 import { findStrongestPath, pathEdgeSet, type SemanticPath } from '../graph/path';
 import { currentClusters, monthsFromTimeRange, readGraphLink, sharedViewParams, timeRangeFromMonths, writeGraphLink } from '../graph/route';
 import { attachTimelineBrush, renderTimeline } from '../graph/timeline';
+import { timelineYears } from '../graph/timelineMath';
 import { avatarUrl, html, onAction, qs } from '../html';
 import { t } from '../i18n';
 import { icon } from '../icons';
@@ -896,6 +897,15 @@ export const mountGraph = (root: HTMLElement): (() => void) => {
       'timeline-clear': () => {
         previewRange = null;
         store.setFilters({ timeRange: null });
+      },
+      'timeline-year': (btn) => {
+        const points = store.data?.timeline ?? [];
+        const range = timelineYears(points).find((y) => y.year === btn.dataset.id)?.range;
+        if (!range) return;
+        const current = store.filters.timeRange;
+        const same = current?.[0] === range[0] && current[1] === range[1];
+        const whole = range[0] === 0 && range[1] === points.length - 1;
+        store.setFilters({ timeRange: same || whole ? null : range });
       },
       'timeline-step': (btn) => {
         const range = store.filters.timeRange;

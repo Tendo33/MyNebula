@@ -373,7 +373,10 @@ button.badge[aria-pressed='true'] { background: var(--selected); color: var(--te
 }
 .timeline-bar .tooltip small { opacity: 0.7; }
 .timeline-bar:hover .tooltip, .timeline-bar:focus-visible .tooltip { opacity: 1; }
-.timeline-axis { display: flex; justify-content: space-between; margin-top: 0.5rem; padding: 0 0.5rem; font-size: 12px; color: var(--text-dim); }
+.timeline-years { display: flex; gap: 1px; margin-top: 0.25rem; padding: 0 0.5rem; }
+.timeline-year { flex: 1 1 0; min-width: 0; height: 1.5rem; overflow: hidden; border-radius: 4px; background: var(--bg-hover); color: var(--text-muted); font-size: 12px; text-align: center; }
+.timeline-year:hover { background: var(--selected); color: var(--text); }
+.timeline-year[aria-pressed='true'] { background: var(--selected); color: var(--text); font-weight: 500; }
 .timeline-summary { display: flex; align-items: center; justify-content: space-between; margin-top: 0.375rem; }
 .timeline-summary .btn { flex: none; }
 .timeline-range { display: flex; flex-direction: column; align-items: center; white-space: nowrap; }
@@ -806,7 +809,7 @@ th[aria-sort='ascending'] .sort-chev { transform: rotate(180deg); }
   .btn, .select, .search-input, .facet, .toggle-item { height: 2.5rem; }
   .select-option { min-height: 2.375rem; }
   .btn-icon, .btn-icon.btn-sm { width: 2.5rem; height: 2.5rem; }
-  .rail-section-toggle, .rail-more, .palette-all-btn { min-height: 2.5rem; }
+  .rail-section-toggle, .rail-more, .palette-all-btn, .timeline-year { min-height: 2.5rem; }
   .site-field :is(input, textarea) { min-height: 2.75rem; font-size: 1rem; }
   .site-choice { min-height: 2.75rem; }
   .chip { height: 2.25rem; }

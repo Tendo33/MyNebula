@@ -8,12 +8,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **Pick a year on the timeline**: the years under the bars are buttons, so one tap narrows the map to a year. Tapping it again clears it.
 - **Typo recovery in search**: a misspelled word that matches nothing is read as the closest word in the library, and the page says which word it used.
 
 ### Changed
 - On the Data page, the first click on Stars, Starred, or Last commit puts the largest or newest first.
 
 ### Fixed
+- Clicking a bar on the timeline selects that month. It used to select a neighbouring month for more than half of the bars.
 - On the Graph page, Back undoes one step at a time — a repository, a followed relation, a filter — and returns to the view from before, instead of leaving the page.
 - On the Data page, Back closes an open repository, or returns to the one you came from, instead of leaving the page.
 

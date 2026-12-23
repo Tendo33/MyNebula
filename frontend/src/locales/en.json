@@ -97,6 +97,7 @@
     "show_more": "Show {{count}} more",
     "showing_repos": "{{count}} repos",
     "timeline": "Timeline",
+    "timeline_years": "Filter by year",
     "earlier_month": "One month earlier",
     "later_month": "One month later",
     "toggle_filters": "Toggle sidebar ([)",

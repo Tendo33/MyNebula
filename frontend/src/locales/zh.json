@@ -97,6 +97,7 @@
     "show_more": "展开其余 {{count}} 项",
     "showing_repos": "{{count}} 个仓库",
     "timeline": "时间线",
+    "timeline_years": "按年份筛选",
     "earlier_month": "前移一个月",
     "later_month": "后移一个月",
     "toggle_filters": "切换侧栏 ([)",
