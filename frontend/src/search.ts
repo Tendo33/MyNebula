@@ -1,4 +1,5 @@
 import { normalizeTag } from '../../pipeline/synonyms.ts';
+import { inWindow, readTime, readTimeValue, type TimeWindow } from './searchTime';
 import type { GraphNode } from './types';
 
 export { normalizeTag };
@@ -32,10 +33,14 @@ interface ParsedQuery {
     hasHomepage?: boolean;
     hasLicense?: boolean;
   };
+  /** When it was starred or last updated, from an operator or in plain words. */
+  times: TimeWindow[];
   terms: string[];
   excludes: string[];
   hasOperators: boolean;
 }
+
+const TIME_OPERATOR = /(?:^|\s)(?:starred|updated):\S/;
 
 const LANG_ALIASES: Record<string, string> = {
   ts: 'typescript',
@@ -63,12 +68,21 @@ export const parseQuery = (query: string | null | undefined): ParsedQuery => {
     excludeTags: [],
     licenses: [],
     flags: {},
+    times: [],
     terms: [],
     excludes: [],
     hasOperators: false,
   };
   // Normalize spaced stars operators like `stars: > 1000` into `stars:>1000` before tokenizing.
-  const compact = normalized.replace(STARS_SPACED, (_, op: string, n: string) => ` stars:${op}${n}`);
+  let compact = normalized.replace(STARS_SPACED, (_, op: string, n: string) => ` stars:${op}${n}`);
+  if (!TIME_OPERATOR.test(compact)) {
+    const time = readTime(compact);
+    if (time) {
+      out.times.push(time.window);
+      out.hasOperators = true;
+      compact = time.rest;
+    }
+  }
   for (const raw of compact.split(/\s+/).filter(Boolean)) {
     const neg = raw.startsWith('-') && raw.length > 1;
     const tok = neg ? raw.slice(1) : raw;
@@ -96,6 +110,14 @@ export const parseQuery = (query: string | null | undefined): ParsedQuery => {
             out.maxStars = n;
             out.maxInclusive = cmp[1] === '<=';
           }
+          out.hasOperators = true;
+          continue;
+        }
+      }
+      if ((key === 'starred' || key === 'updated') && !neg) {
+        const range = readTimeValue(val);
+        if (range) {
+          out.times.push({ field: key, ...range });
           out.hasOperators = true;
           continue;
         }
@@ -189,11 +211,12 @@ const repoMatchesTag = (repo: GraphNode, needle: string): boolean => {
   return false;
 };
 
-/** The structured half of a query: stars, language, owner, tag, license, and flags. */
+/** The structured half of a query: time, stars, language, owner, tag, license, and flags. */
 export const matchesOperators = (p: ParsedQuery, repo: GraphNode): boolean => {
   const stars = repo.stargazers_count;
   if (p.minStars !== null && (p.minInclusive ? stars < p.minStars : stars <= p.minStars)) return false;
   if (p.maxStars !== null && (p.maxInclusive ? stars > p.maxStars : stars >= p.maxStars)) return false;
+  if (!p.times.every((w) => inWindow(w, w.field === 'starred' ? repo.starred_at : repo.last_commit_time))) return false;
   const lang = (repo.language ?? '').toLowerCase();
   if (p.langs.length && !p.langs.includes(lang)) return false;
   if (lang && p.excludeLangs.includes(lang)) return false;

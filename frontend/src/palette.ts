@@ -1,7 +1,7 @@
 import { avatarUrl, html, onAction, qs, type Raw } from './html';
 import { getLang, setLang, t } from './i18n';
 import { icon } from './icons';
-import { avatarMarkup, correctionNote, exportRepos, highlightMatch, reducedMotion, repoNameMarkup, searchReasons, type ExportFormat } from './pages/common';
+import { avatarMarkup, searchNote, exportRepos, formatDate, highlightMatch, reducedMotion, repoNameMarkup, searchReasons, type ExportFormat } from './pages/common';
 import { sortRepos } from './pages/dataQuery';
 import { currentRoute, navigate } from './router';
 import {
@@ -30,7 +30,7 @@ interface ActionDef {
   run: () => void;
 }
 type Result =
-  | { type: 'repo'; id: number; title: string; subtitle?: string | null; meta: string; data: GraphNode; hit: SearchHit }
+  | { type: 'repo'; id: number; title: string; subtitle?: string | null; meta: string; date?: string | null; data: GraphNode; hit: SearchHit }
   | { type: 'cluster'; id: number; title: string; subtitle?: string | null; meta: string; data: ClusterInfo }
   | { type: 'language' | 'tag'; id: string; title: string; subtitle: string; meta: string }
   | { type: 'action'; id: string; title: string; subtitle?: string; meta: string; iconName: string; run: () => void };
@@ -44,6 +44,8 @@ const TYPE_LABELS: Record<Result['type'], string> = {
 };
 const RECENT_KEY = 'nebula_recent_searches';
 const STAR_RANGES = [1000, 10000, 50000];
+/** Shown as examples too: the words on the button are what gets searched. */
+const TIME_SEARCHES = ['time_recent', 'time_this_year', 'time_last_year', 'time_stale'];
 
 const loadRecent = (): string[] => {
   try {
@@ -154,10 +156,10 @@ export const buildResults = (
   if (filter === 'all' || filter === 'repos') {
     const hits = search(norm);
     const rows = nodes.filter((n) => hits.has(n.id));
-    sortRepos(rows, { field: isOperatorOnlyQuery(norm) ? 'stargazers_count' : 'relevance', direction: 'desc' }, hits)
+    sortRepos(rows, { field: !isOperatorOnlyQuery(norm) ? 'relevance' : hits.times ? 'starred_at' : 'stargazers_count', direction: 'desc' }, hits)
       .slice(0, 20)
       .forEach((n) =>
-        results.push({ type: 'repo', id: n.id, title: n.full_name, subtitle: n.ai_summary || n.description, meta: n.stargazers_count.toLocaleString(), data: n, hit: hits.get(n.id)! }),
+        results.push({ type: 'repo', id: n.id, title: n.full_name, subtitle: n.ai_summary || n.description, meta: n.stargazers_count.toLocaleString(), date: hits.times?.[0] && (hits.times[0].field === 'updated' ? n.last_commit_time : n.starred_at), data: n, hit: hits.get(n.id)! }),
       );
   }
   if (facetsOff) return results;
@@ -287,18 +289,19 @@ export const initPalette = (): void => {
     if (clearBtn) clearBtn.hidden = !query;
     const hits = query.trim() && !query.trim().startsWith('>') ? store.search(normalizeSearchQuery(query)) : null;
     const matches = hits?.size ?? 0;
-    const corrected = hits ? correctionNote(hits) : '';
+    const note = hits ? searchNote(hits) : '';
     // With repositories matched, the row above the list already gives the full count.
     footer.textContent = results.length && !matches ? t('search.results_count', { count: results.length }) : '';
-    qs(host, '[data-region="all"]').innerHTML = matches
-      ? html`${corrected ? html`<p class="palette-corrected small muted" role="status">${corrected}</p>` : ''}<button type="button" class="palette-all-btn" data-act="show-all">${icon(onDataPage() ? 'table' : 'network')}<span>${t(onDataPage() ? 'search.show_all_data' : 'search.show_all_graph', { count: matches })}</span><kbd class="hide-sm">⇧↵</kbd></button>`.value
-      : '';
+    qs(host, '[data-region="all"]').innerHTML = html`${note ? html`<p class="palette-corrected small muted" role="status">${note}</p>` : ''}${matches
+      ? html`<button type="button" class="palette-all-btn" data-act="show-all">${icon(onDataPage() ? 'table' : 'network')}<span>${t(onDataPage() ? 'search.show_all_data' : 'search.show_all_graph', { count: matches })}</span><kbd class="hide-sm">⇧↵</kbd></button>`
+      : ''}`.value;
 
     if (!query.trim()) {
       const topLangs = buildLanguageFacets(store.nodes, 5);
       const topTags = buildTagFacets(store.nodes, 6);
       body.innerHTML = html`<div class="palette-empty">
         ${recent.length ? html`<div class="palette-group"><div class="palette-section-head"><span class="eyebrow">${t('search.recent')}</span><button class="link-btn small" data-act="clear-recent">${t('common.clear')}</button></div><div class="chips">${recent.map((item) => html`<button class="chip" data-act="fill" data-value="${item}">${icon('clock')}${item}</button>`)}</div></div>` : ''}
+        <div class="palette-group"><span class="eyebrow">${t('search.quick_time')}</span><div class="chips">${TIME_SEARCHES.map((key) => html`<button class="chip chip-accent" data-act="fill" data-value="${t(`search.${key}`)}">${icon('calendar')}${t(`search.${key}`)}</button>`)}</div></div>
         ${topLangs.length ? html`<div class="palette-group"><span class="eyebrow">${t('search.quick_languages')}</span><div class="chips">${topLangs.map(([l, c]) => html`<button class="chip chip-accent" data-act="fill" data-value="${l}">${icon('code')}${l}<span class="chip-count tabular">${c}</span></button>`)}</div></div>` : ''}
         ${topTags.length ? html`<div class="palette-group"><span class="eyebrow">${t('search.quick_tags')}</span><div class="chips">${topTags.map(([tag, c]) => html`<button class="chip chip-accent" data-act="fill" data-value="${tag}">${icon('tag')}${tag}<span class="chip-count tabular">${c}</span></button>`)}</div></div>` : ''}
         <div class="palette-group"><span class="eyebrow">${t('search.quick_stars')}</span><div class="chips">${STAR_RANGES.map((min) => html`<button class="chip chip-accent" data-act="stars" data-value="${min}">${icon('star')}${min / 1000}k+</button>`)}</div></div>
@@ -317,7 +320,7 @@ export const initPalette = (): void => {
               ${r.subtitle ? html`<span class="muted small truncate">${highlightMatch(r.subtitle, r.type === 'repo' ? r.hit.marks : clean)}</span>` : ''}
               ${r.type === 'repo' ? searchReasons(r.hit) : ''}
             </span>
-            <span class="stars palette-meta muted small nowrap tabular">${r.type === 'repo' ? icon('star') : ''}${r.meta}${r.type === 'repo' && r.data.language ? html`<span class="hide-sm"> · ${r.data.language}</span>` : ''}</span>
+            <span class="stars palette-meta muted small nowrap tabular">${r.type === 'repo' && r.date ? html`${icon('calendar')}${formatDate(r.date)}` : html`${r.type === 'repo' ? icon('star') : ''}${r.meta}`}${r.type === 'repo' && r.data.language ? html`<span class="hide-sm"> · ${r.data.language}</span>` : ''}</span>
             <span class="palette-arrow">${icon('arrowRight')}</span>
           </button>`,
         )}`.value

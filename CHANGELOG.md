@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **Search by time**: “去年收藏的 agent”, “agents starred last month”, “2025年6月”, or “not updated in 6 months” narrow results by when you starred a repository or when it was last updated. The page says which dates it used, the search dialog offers examples, and `starred:2025-06` / `updated:<2025` do the same as operators.
 - **Pick a year on the timeline**: the years under the bars are buttons, so one tap narrows the map to a year. Tapping it again clears it.
 - **Typo recovery in search**: a misspelled word that matches nothing is read as the closest word in the library, and the page says which word it used.
 

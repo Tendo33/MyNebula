@@ -20,7 +20,7 @@ import {
   avatarMarkup,
   compactCount,
   copyWithFeedback,
-  correctionNote,
+  searchNote,
   downloadFile,
   emptyState,
   errorState,
@@ -372,7 +372,7 @@ export const mountGraph = (root: HTMLElement): (() => void) => {
     const clusterMap = new Map(store.data.clusters.map((c) => [c.id, c]));
     const listMap = new Map(store.data.star_lists.map((l) => [l.id, l]));
     const months = monthsFromTimeRange(store.data.timeline, filters.timeRange);
-    const corrected = correctionNote(store.search(filters.query));
+    const corrected = searchNote(store.search(filters.query));
     const activeSubcluster = filters.subcluster
       ? store.data.clusters.flatMap((c) => c.subclusters ?? []).find((s) => s.id === filters.subcluster)
       : null;

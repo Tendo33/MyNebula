@@ -1,0 +1,147 @@
+/**
+ * Time in a query: "去年收藏的 agent", "last month", "2025年6月", `starred:2025-06`.
+ * People remember when they saved something better than what it was called.
+ */
+export type TimeField = 'starred' | 'updated';
+export interface TimeWindow {
+  field: TimeField;
+  /** Inclusive ISO days; a missing side is open. */
+  from?: string;
+  to?: string;
+}
+
+const DAY = 86_400_000;
+const STALE_MONTHS = 6;
+const RECENT_MONTHS = 3;
+
+const iso = (ms: number): string => new Date(ms).toISOString().slice(0, 10);
+const pad = (n: number): string => String(n).padStart(2, '0');
+const lastDay = (year: number, month: number): number => new Date(Date.UTC(year, month, 0)).getUTCDate();
+const year = (y: number): Range => ({ from: `${y}-01-01`, to: `${y}-12-31` });
+const month = (y: number, m: number): Range => ({ from: `${y}-${pad(m)}-01`, to: `${y}-${pad(m)}-${pad(lastDay(y, m))}` });
+/** The same day `months` earlier, or that month's last day when it has no such day. */
+const monthsBefore = (now: number, months: number): string => {
+  const d = new Date(now);
+  const at = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() - months, 1));
+  return `${iso(at.getTime()).slice(0, 8)}${pad(Math.min(d.getUTCDate(), lastDay(at.getUTCFullYear(), at.getUTCMonth() + 1)))}`;
+};
+
+interface Range {
+  from?: string;
+  to?: string;
+}
+
+const ZH_NUMBERS: Record<string, number> = { 一: 1, 两: 2, 二: 2, 三: 3, 四: 4, 五: 5, 六: 6, 七: 7, 八: 8, 九: 9, 十: 10, 十一: 11, 十二: 12, a: 1, an: 1, one: 1, two: 2, three: 3, six: 6 };
+const EN_MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
+const NUM = '(\\d{1,3}|十[一二]?|[一二两三四五六七八九]|a|an|one|two|three|six)';
+const EN_MONTH = '(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)';
+const YEAR = '(20\\d{2})';
+const ago = (now: number, n: number, unit: string): string => {
+  if (/^(天|日|day)/.test(unit)) return iso(now - n * DAY);
+  if (/^(周|星期|week)/.test(unit)) return iso(now - n * 7 * DAY);
+  return monthsBefore(now, /^(年|year)/.test(unit) ? n * 12 : n);
+};
+const amount = (raw: string): number => ZH_NUMBERS[raw] ?? Number.parseInt(raw, 10);
+const UNIT = '(天|日|周|个?星期|个?月|年|days?|weeks?|months?|years?)';
+const unitOf = (raw: string): string => raw.replace(/^个/, '');
+
+/** Nothing was pushed for a while: "半年没更新", "停更", "unmaintained". */
+const STALE: [RegExp, (m: RegExpMatchArray, now: number) => Range][] = [
+  [/半年(?:多|以上)?(?:都)?(?:没有?|未)(?:更新|维护|提交)(?:过)?/, (_, now) => ({ to: monthsBefore(now, 6) })],
+  [new RegExp(`${NUM}${UNIT}(?:多|以上)?(?:都)?(?:没有?|未)(?:更新|维护|提交)(?:过)?`), (m, now) => ({ to: ago(now, amount(m[1]), unitOf(m[2])) })],
+  [new RegExp(`(?:not updated|no commits|no updates) (?:in|for) (?:over )?${NUM} ${UNIT}`), (m, now) => ({ to: ago(now, amount(m[1]), m[2]) })],
+  [/(?:很久|好久|长期|长时间|已经)(?:都)?(?:没有?|未)(?:人)?(?:更新|维护|提交)(?:过)?|停更|停止维护|没人维护|\b(?:stale|unmaintained|abandoned)\b/, (_, now) => ({ to: monthsBefore(now, STALE_MONTHS) })],
+];
+
+const WHEN: [RegExp, (m: RegExpMatchArray, now: number, y: number, mo: number) => Range | null][] = [
+  [new RegExp(`${YEAR}\\s*年\\s*(1[0-2]|0?[1-9])\\s*月份?`), (m) => month(+m[1], +m[2])],
+  [new RegExp(`${YEAR}\\s*年`), (m) => year(+m[1])],
+  [/(前年|去年|今年)(?:的)?\s*(?:(1[0-2]|0?[1-9])\s*月份?)?/, (m, _, y) => {
+    const at = y - ['今年', '去年', '前年'].indexOf(m[1]);
+    return m[2] ? month(at, +m[2]) : year(at);
+  }],
+  [/上个?月/, (_, __, y, mo) => (mo === 1 ? month(y - 1, 12) : month(y, mo - 1))],
+  [/这个?月|本月|当月/, (_, __, y, mo) => month(y, mo)],
+  [/上个?(?:周|星期|礼拜)/, (_, now) => week(now, 1)],
+  [/(?:这个?|本)(?:周|星期|礼拜)/, (_, now) => week(now, 0)],
+  [/昨天/, (_, now) => ({ from: iso(now - DAY), to: iso(now - DAY) })],
+  [/今天/, (_, now) => ({ from: iso(now), to: iso(now) })],
+  [/(?:最近|近|过去)半年/, (_, now) => ({ from: monthsBefore(now, 6) })],
+  [new RegExp(`(?:最近|近|过去)\\s*${NUM}\\s*${UNIT}(?:内|以内|里)?`), (m, now) => ({ from: ago(now, amount(m[1]), unitOf(m[2])) })],
+  [new RegExp(`(?:in|over|within)?\\s*\\b(?:the )?(?:last|past) ${NUM} ${UNIT}`), (m, now) => ({ from: ago(now, amount(m[1]), m[2]) })],
+  [/\b(?:in |from |during )?(last|this) (year|month|week)\b/, (m, now, y, mo) => {
+    const back = m[1] === 'last' ? 1 : 0;
+    if (m[2] === 'year') return year(y - back);
+    if (m[2] === 'week') return week(now, back);
+    return mo - back < 1 ? month(y - 1, 12) : month(y, mo - back);
+  }],
+  [new RegExp(`\\b(?:in |from |during )?${EN_MONTH} ${YEAR}\\b`), (m) => month(+m[2], EN_MONTHS.indexOf(m[1].slice(0, 3)) + 1)],
+  [new RegExp(`\\b(?:in |from |during )?${YEAR}-(0[1-9]|1[0-2])\\b`), (m) => month(+m[1], +m[2])],
+  [new RegExp(`\\bsince ${YEAR}\\b`), (m) => ({ from: `${m[1]}-01-01` })],
+  [new RegExp(`\\b(?:in|from|during) ${YEAR}\\b`), (m) => year(+m[1])],
+  [new RegExp(`^${YEAR}$`), (m) => year(+m[1])],
+  [/\byesterday\b/, (_, now) => ({ from: iso(now - DAY), to: iso(now - DAY) })],
+  [/\btoday\b/, (_, now) => ({ from: iso(now), to: iso(now) })],
+  // A bare month is the latest one that has begun.
+  [/(?<![\d年])(1[0-2]|0?[1-9])\s*月份?(?!\d)/, (m, _, y, mo) => month(+m[1] > mo ? y - 1 : y, +m[1])],
+  [/最近|近期|\brecent(?:ly)?\b|\blately\b/, (_, now) => ({ from: monthsBefore(now, RECENT_MONTHS) })],
+];
+
+/** Monday to Sunday, `back` weeks ago. */
+function week(now: number, back: number): Range {
+  const monday = now - ((new Date(now).getUTCDay() + 6) % 7) * DAY - back * 7 * DAY;
+  return { from: iso(monday), to: iso(monday + 6 * DAY) };
+}
+
+const UPDATED = /(?:有|还在)?(?:更新|维护|提交)过?的?|\b(?:updated|maintained|active)\b/;
+const STARRED = /(?:我)?(?:新)?(?:收藏|加星|标星|星标|点星|关注|star(?![a-z]))\s*(?:过|了)?的?|\b(?:i )?(?:starred|saved|added|bookmarked|star)\b/;
+
+/** Take the first time expression out of `text`. `now` is local time; both sides of a window are whole days. */
+export const readTime = (text: string, now = Date.now()): { window: TimeWindow; rest: string } | null => {
+  // Shift to local time once, so every UTC getter below reads the visitor's calendar.
+  const local = now - new Date(now).getTimezoneOffset() * 60_000;
+  const cut = (source: string, m: RegExpMatchArray) => `${source.slice(0, m.index)} ${source.slice(m.index! + m[0].length)}`;
+  const tidy = (rest: string) => rest.replace(/(^|\s)的/g, ' ').replace(/\s+/g, ' ').trim();
+
+  for (const [pattern, range] of STALE) {
+    const m = text.match(pattern);
+    if (m) return { window: { field: 'updated', ...range(m, local) }, rest: tidy(cut(text, m).replace(STARRED, ' ')) };
+  }
+  const d = new Date(local);
+  for (const [pattern, range] of WHEN) {
+    const m = text.match(pattern);
+    const found = m && range(m, local, d.getUTCFullYear(), d.getUTCMonth() + 1);
+    if (!found) continue;
+    const rest = cut(text, m);
+    const verb = rest.match(STARRED) ?? rest.match(UPDATED);
+    const field: TimeField = verb && !STARRED.test(rest) ? 'updated' : 'starred';
+    return { window: { field, ...found }, rest: tidy(verb ? cut(rest, verb) : rest) };
+  }
+  return null;
+};
+
+/** `2025`, `2025-06`, `2025-06-11`, `>2025-06`, `<2025`, or `2025-01..2025-06` as whole days. */
+export const readTimeValue = (value: string): Range | null => {
+  const span = (v: string): Range | null => {
+    const m = v.match(/^(20\d{2})(?:-(0[1-9]|1[0-2])(?:-(0[1-9]|[12]\d|3[01]))?)?$/);
+    if (!m) return null;
+    if (m[3]) return { from: v, to: v };
+    return m[2] ? month(+m[1], +m[2]) : year(+m[1]);
+  };
+  const [a, b] = value.split('..');
+  if (b !== undefined) {
+    const [from, to] = [span(a), span(b)];
+    return from && to ? { from: from.from, to: to.to } : null;
+  }
+  const m = value.match(/^(>=?|<=?)?(.+)$/);
+  const at = m && span(m[2]);
+  if (!at) return null;
+  if (!m[1]) return at;
+  if (m[1].startsWith('>')) return { from: m[1] === '>=' ? at.from : iso(Date.parse(at.to!) + DAY) };
+  return { to: m[1] === '<=' ? at.to : iso(Date.parse(at.from!) - DAY) };
+};
+
+export const inWindow = ({ from, to }: TimeWindow, value: string | null | undefined): boolean => {
+  const day = value?.slice(0, 10);
+  return Boolean(day && (!from || day >= from) && (!to || day <= to));
+};
