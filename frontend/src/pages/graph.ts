@@ -58,8 +58,11 @@ const applyRoute = (route: Route, force = false): [number, number] | null => {
     timeRange: timeRangeFromMonths(data.timeline, link.from, link.to),
   };
   // Setting filters fits the map to them, so going Back between repositories must leave them alone.
+  const nodeId = link.nodeId != null && store.nodeById.has(link.nodeId) ? link.nodeId : null;
+  // Closed first: with a repository still open, the map would not move to what the filters show.
+  if (nodeId == null) store.select(null);
   if (force || graphHref(null, next) !== graphHref(null)) store.setFilters(next);
-  store.select(link.nodeId != null && store.nodeById.has(link.nodeId) ? link.nodeId : null);
+  if (nodeId != null) store.select(nodeId);
   return link.path && store.nodeById.has(link.path[0]) && store.nodeById.has(link.path[1]) ? link.path : null;
 };
 

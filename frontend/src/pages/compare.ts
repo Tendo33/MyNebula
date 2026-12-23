@@ -39,7 +39,7 @@ export const mountCompare = (root: HTMLElement): (() => void) => {
 
   /** One line of the table. On a phone its label is a row of its own, so the columns keep the full width. */
   const line = (label: string, cells: (Raw | string)[]): Raw => html`
-    <tr class="compare-label" aria-hidden="true"><td colspan="${cells.length}">${label}</td></tr>
+    <tr class="compare-label" aria-hidden="true"><td colspan="${cells.length}"><span>${label}</span></td></tr>
     <tr><th scope="row">${label}</th>${cells.map((cell) => html`<td>${cell}</td>`)}</tr>`;
   const best = (on: boolean, value: Raw | string, note: string): Raw =>
     on ? html`<strong>${value}</strong> <span class="dim small nowrap">${note}</span>` : html`${value}`;

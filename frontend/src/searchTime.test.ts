@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+
 import { describe, expect, it } from 'vitest';
 
 import { isOperatorOnlyQuery, parseQuery } from './search';
@@ -13,6 +15,10 @@ const read = (q: string) => {
 };
 
 describe('time in a query', () => {
+  it('uses no lookbehind, which stops the whole site from loading on Safari before 16.4', () => {
+    expect(readFileSync(new URL('./searchTime.ts', import.meta.url), 'utf8')).not.toMatch(/\(\?<[=!]/);
+  });
+
   it.each([
     ['去年收藏的 agent', 'starred|2025-01-01|2025-12-31|agent'],
     ['去年 6 月收藏的', 'starred|2025-06-01|2025-06-30|'],
@@ -51,6 +57,14 @@ describe('time in a query', () => {
     ['starred 2 years ago', 'starred||2024-12-23|'],
     ['去年没更新的', 'updated||2024-12-31|'],
     ['2025年以来没更新', 'updated||2024-12-31|'],
+    ['not updated since 2025', 'updated||2024-12-31|'],
+    ['since june 2025', 'starred|2025-06-01||'],
+    ['not updated since june 2025', 'updated||2025-05-31|'],
+    ['上周没更新的', 'updated||2026-12-13|'],
+    ['去年12月没更新的', 'updated||2025-11-30|'],
+    ['最近三个月没更新的 rag', 'updated||2026-09-23|rag'],
+    ['2023年到2024年', 'starred|2023-01-01|2024-12-31|'],
+    ['半年前收藏的', 'starred||2026-06-23|'],
     ['2025-06-15', 'starred|2025-06-15|2025-06-15|'],
     ['2025年6月15日', 'starred|2025-06-15|2025-06-15|'],
     ['past year', 'starred|2025-12-23||'],

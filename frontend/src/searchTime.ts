@@ -48,15 +48,15 @@ const amount = (raw: string): number => ZH_NUMBERS[raw] ?? Number.parseInt(raw, 
 const UNIT = '(天|日|周|个?星期|个?月|年|days?|weeks?|months?|years?)';
 const unitOf = (raw: string): string => raw.replace(/^个/, '');
 
+/** "6月" is a calendar month; six months are "6个月". */
+const NOT_MONTH = '(?!(?:\\d+|[一二三四五六七八九十]+)\\s*月)';
+/** "24年" found inside "2024年", or "6月" after "去年". Checked by hand: Safari before 16.4 cannot parse a lookbehind. */
+const insideYear = (m: RegExpMatchArray): boolean => /[\d年]/.test(m.input![m.index! - 1] ?? '');
+
 /** Nothing was pushed for a while: "半年没更新", "停更", "unmaintained". */
-const STALE: [RegExp, (m: RegExpMatchArray, now: number) => Range][] = [
-  // "去年没更新": the last commit is from before that year.
-  [new RegExp(`(?:(今年|去年|前年)|${YEAR}\\s*年)(?:以来|以后|之后|起|后)?(?:就|都|一直)?(?:没有?|未)(?:再)?(?:更新|维护|提交)(?:过)?`), (m, now) => {
-    const y = m[2] ? +m[2] : new Date(now).getUTCFullYear() - ['今年', '去年', '前年'].indexOf(m[1]);
-    return { to: `${y - 1}-12-31` };
-  }],
+const STALE: [RegExp, (m: RegExpMatchArray, now: number) => Range | null][] = [
   [/半年(?:多|以上)?(?:都)?(?:没有?|未)(?:更新|维护|提交)(?:过)?/, (_, now) => ({ to: monthsBefore(now, 6) })],
-  [new RegExp(`${NUM}${UNIT}(?:多|以上)?(?:都)?(?:没有?|未)(?:更新|维护|提交)(?:过)?`), (m, now) => ({ to: ago(now, amount(m[1]), unitOf(m[2])) })],
+  [new RegExp(`(?:最近|近|过去)?${NOT_MONTH}${NUM}${UNIT}(?:多|以上)?(?:都)?(?:没有?|未)(?:更新|维护|提交)(?:过)?`), (m, now) => insideYear(m) ? null : ({ to: ago(now, amount(m[1]), unitOf(m[2])) })],
   [new RegExp(`(?:not updated|no commits|no updates) (?:in|for) (?:over )?${NUM} ${UNIT}`), (m, now) => ({ to: ago(now, amount(m[1]), m[2]) })],
   [/(?:很久|好久|长期|长时间|已经)(?:都)?(?:没有?|未)(?:人)?(?:更新|维护|提交)(?:过)?|停更|停止维护|没人维护|\b(?:stale|unmaintained|abandoned)\b/, (_, now) => ({ to: monthsBefore(now, STALE_MONTHS) })],
 ];
@@ -64,9 +64,16 @@ const STALE: [RegExp, (m: RegExpMatchArray, now: number) => Range][] = [
 const WHEN: [RegExp, (m: RegExpMatchArray, now: number, y: number, mo: number) => Range | null][] = [
   [new RegExp(`${YEAR}\\s*年\\s*(1[0-2]|0?[1-9])\\s*月\\s*(3[01]|[12]\\d|0?[1-9])\\s*[日号]`), (m) => day(+m[1], +m[2], +m[3])],
   [new RegExp(`\\b(?:on )?${YEAR}-(0[1-9]|1[0-2])-(3[01]|[12]\\d|0[1-9])\\b`), (m) => day(+m[1], +m[2], +m[3])],
-  [new RegExp(`\\b(?<=(?:before|after|until) )${YEAR}\\b(?!-)`), (m) => year(+m[1])],
+  [new RegExp(`${YEAR}\\s*年?\\s*(?:到|至|~|—|-|to|through)\\s*${YEAR}(?:\\s*年|\\b(?!-))`), (m) => ({ from: `${m[1]}-01-01`, to: `${m[2]}-12-31` })],
+  [new RegExp(`\\b(?:before|after|until|since) ${YEAR}\\b(?!-)`), (m) => {
+    const at = year(+m[1]);
+    if (m[0].startsWith('since')) return { from: at.from };
+    if (m[0].startsWith('after')) return { from: `${+m[1] + 1}-01-01` };
+    return { to: m[0].startsWith('until') ? at.to : `${+m[1] - 1}-12-31` };
+  }],
+  [/半年(?:以前|之前|前)/, (_, now) => ({ to: monthsBefore(now, 6) })],
   // Not "6月以前", which is a calendar month.
-  [new RegExp(`(?<![\\d年])(?!(?:\\d+|[一二三四五六七八九十]+)\\s*月)${NUM}\\s*${UNIT}(?:以前|之前|前)(?!端)`), (m, now) => ({ to: ago(now, amount(m[1]), unitOf(m[2])) })],
+  [new RegExp(`${NOT_MONTH}${NUM}\\s*${UNIT}(?:以前|之前|前)(?!端)`), (m, now) => (insideYear(m) ? null : { to: ago(now, amount(m[1]), unitOf(m[2])) })],
   [new RegExp(`\\b(?:over |more than )?${NUM} ${UNIT} ago\\b`), (m, now) => ({ to: ago(now, amount(m[1]), m[2]) })],
   [/\bpast (year|month|week)\b/, (m, now) => ({ from: ago(now, 1, m[1]) })],
   [new RegExp(`${YEAR}\\s*年\\s*(1[0-2]|0?[1-9])\\s*月份?`), (m) => month(+m[1], +m[2])],
@@ -92,14 +99,13 @@ const WHEN: [RegExp, (m: RegExpMatchArray, now: number, y: number, mo: number) =
   }],
   [new RegExp(`\\b(?:in |from |during )?${EN_MONTH} ${YEAR}\\b`), (m) => month(+m[2], EN_MONTHS.indexOf(m[1].slice(0, 3)) + 1)],
   [new RegExp(`\\b(?:in |from |during )?${YEAR}-(0[1-9]|1[0-2])\\b`), (m) => month(+m[1], +m[2])],
-  [new RegExp(`\\bsince ${YEAR}\\b`), (m) => ({ from: `${m[1]}-01-01` })],
   [new RegExp(`\\b(?:in|from|during) ${YEAR}\\b`), (m) => year(+m[1])],
   [new RegExp(`^${YEAR}$`), (m, _, y) => (+m[1] <= y ? year(+m[1]) : null)],
   [/\byesterday\b/, (_, now) => ({ from: iso(now - DAY), to: iso(now - DAY) })],
   // On its own it is a common word in names.
-  [/\btoday\b(?=.*\b(?:starred|saved|added|updated)\b)|(?<=\b(?:starred|saved|added|updated)\b.*)\btoday\b/, (_, now) => ({ from: iso(now), to: iso(now) })],
+  [/\btoday\b/, (m, now) => (/\b(?:starred|saved|added|updated)\b/.test(m.input!) ? { from: iso(now), to: iso(now) } : null)],
   // A bare month is the latest one that has begun.
-  [/(?<![\d年])(1[0-2]|0?[1-9])\s*月份?(?![\d天])/, (m, _, y, mo) => month(+m[1] > mo ? y - 1 : y, +m[1])],
+  [/(1[0-2]|0?[1-9])\s*月份?(?![\d天])/, (m, _, y, mo) => (insideYear(m) ? null : month(+m[1] > mo ? y - 1 : y, +m[1]))],
   [/最近|近期|\brecent(?:ly)?\b|\blately\b/, (_, now) => ({ from: monthsBefore(now, RECENT_MONTHS) })],
 ];
 
@@ -112,10 +118,18 @@ function week(now: number, back: number): Range {
 /** "2024年以前", "before june 2025": the range named is one end of the one that is meant. */
 const BEFORE_ZH = /^\s*(?:以前|之前|前(?!端))/;
 const SINCE_ZH = /^\s*(?:以后|之后|以来|至今|起)/;
-const SIDE_EN = /\b(before|until|after) $/;
+const SIDE_EN = /\b(before|until|after|since) $/;
+/** "上周没更新", "2025年以来没更新": the last commit is from before it. */
+const UNTOUCHED = /^\s*(?:以来|以后|之后|起|后)?(?:就|都|一直)?(?:没有?|未)(?:再)?(?:更新|维护|提交)(?:过)?/;
+const UNTOUCHED_EN = /\b(?:not updated|no commits|no updates) $/;
 const shift = (day: string, by: number) => iso(Date.parse(day) + by * DAY);
-const sided = (text: string, m: RegExpMatchArray, range: Range): { range: Range; start: number; end: number } => {
+const sided = (text: string, m: RegExpMatchArray, range: Range): { range: Range; start: number; end: number; updated?: boolean } => {
   const [start, end] = [m.index!, m.index! + m[0].length];
+  if (range.from) {
+    const untouched = text.slice(end).match(UNTOUCHED);
+    const en = text.slice(0, start).match(UNTOUCHED_EN) ?? text.slice(0, start).match(/\b(?:not updated|no commits|no updates) since $/);
+    if (untouched || en) return { range: { to: shift(range.from, -1) }, start: en?.index ?? start, end: end + (untouched?.[0].length ?? 0), updated: true };
+  }
   if (range.from && range.to) {
     const tail = text.slice(end);
     const en = text.slice(0, start).match(SIDE_EN);
@@ -123,7 +137,7 @@ const sided = (text: string, m: RegExpMatchArray, range: Range): { range: Range;
     const since = tail.match(SINCE_ZH);
     if (before) return { range: { to: shift(range.from, -1) }, start, end: end + before[0].length };
     if (since) return { range: { from: range.from }, start, end: end + since[0].length };
-    if (en) return { range: en[1] === 'after' ? { from: shift(range.to, 1) } : { to: en[1] === 'until' ? range.to : shift(range.from, -1) }, start: en.index!, end };
+    if (en) return { range: en[1] === 'since' ? { from: range.from } : en[1] === 'after' ? { from: shift(range.to, 1) } : { to: en[1] === 'until' ? range.to : shift(range.from, -1) }, start: en.index!, end };
   }
   return { range, start, end };
 };
@@ -140,17 +154,18 @@ export const readTime = (text: string, now = Date.now()): { window: TimeWindow; 
 
   for (const [pattern, range] of STALE) {
     const m = text.match(pattern);
-    if (m) return { window: { field: 'updated', ...range(m, local) }, rest: tidy(cut(text, m).replace(STARRED, ' ')) };
+    const found = m && range(m, local);
+    if (found) return { window: { field: 'updated', ...found }, rest: tidy(cut(text, m).replace(STARRED, ' ')) };
   }
   const d = new Date(local);
   for (const [pattern, range] of WHEN) {
     const m = text.match(pattern);
     const found = m && range(m, local, d.getUTCFullYear(), d.getUTCMonth() + 1);
     if (!found) continue;
-    const { range: meant, start, end } = sided(text, m, found);
+    const { range: meant, start, end, updated } = sided(text, m, found);
     const rest = `${text.slice(0, start)} ${text.slice(end)}`;
     const verb = rest.match(STARRED) ?? rest.match(UPDATED);
-    const field: TimeField = verb && !STARRED.test(rest) ? 'updated' : 'starred';
+    const field: TimeField = updated ? 'updated' : verb && !STARRED.test(rest) ? 'updated' : 'starred';
     return { window: { field, ...meant }, rest: tidy(verb ? cut(rest, verb) : rest) };
   }
   return null;
