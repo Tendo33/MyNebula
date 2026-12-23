@@ -2,6 +2,7 @@ import { avatarUrl, html, onAction, qs, type Raw } from './html';
 import { getLang, setLang, t } from './i18n';
 import { icon } from './icons';
 import { avatarMarkup, searchNote, exportRepos, formatDate, highlightMatch, reducedMotion, repoNameMarkup, searchReasons, type ExportFormat } from './pages/common';
+import { compareHref } from './pages/compare';
 import { sortRepos } from './pages/dataQuery';
 import { currentRoute, navigate } from './router';
 import {
@@ -290,10 +291,12 @@ export const initPalette = (): void => {
     const hits = query.trim() && !query.trim().startsWith('>') ? store.search(normalizeSearchQuery(query)) : null;
     const matches = hits?.size ?? 0;
     const note = hits ? searchNote(hits) : '';
+    // Names, uses, and tags find alternatives to one another; a list of dates or star counts does not.
+    const rivals = isOperatorOnlyQuery(query) ? [] : results.flatMap((r) => (r.type === 'repo' ? [r.id] : [])).slice(0, 3);
     // With repositories matched, the row above the list already gives the full count.
     footer.textContent = results.length && !matches ? t('search.results_count', { count: results.length }) : '';
     qs(host, '[data-region="all"]').innerHTML = html`${note ? html`<p class="palette-corrected small muted" role="status">${note}</p>` : ''}${matches
-      ? html`<button type="button" class="palette-all-btn" data-act="show-all">${icon(onDataPage() ? 'table' : 'network')}<span>${t(onDataPage() ? 'search.show_all_data' : 'search.show_all_graph', { count: matches })}</span><kbd class="hide-sm">⇧↵</kbd></button>`
+      ? html`<button type="button" class="palette-all-btn" data-act="show-all">${icon(onDataPage() ? 'table' : 'network')}<span>${t(onDataPage() ? 'search.show_all_data' : 'search.show_all_graph', { count: matches })}</span><kbd class="hide-sm">⇧↵</kbd></button>${rivals.length > 1 ? html`<a class="btn btn-outline btn-sm palette-compare" data-act="compare" href="${compareHref(rivals)}">${icon('columns')}${t('compare.top', { count: rivals.length })}</a>` : ''}`
       : ''}`.value;
 
     if (!query.trim()) {
@@ -399,6 +402,11 @@ export const initPalette = (): void => {
       renderBody();
     },
     choose: (btn) => choose(results[Number(btn.dataset.index)]),
+    // The link itself navigates; only the dialog has to go.
+    compare: () => {
+      addRecent(query);
+      close();
+    },
     'run-action': (btn) => {
       const action = buildActions().find((a) => a.id === btn.dataset.id);
       if (!action) return;

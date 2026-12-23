@@ -27,6 +27,21 @@
     "sync_now": "如何同步",
     "export": "导出"
   },
+  "compare": {
+    "action": "对比",
+    "add": "再加一个仓库来对比…",
+    "empty": "搜索并添加仓库，把它们的用途、活跃度和标签并排放在一起看。",
+    "most": "最多",
+    "newest": "最新",
+    "only": "只有它有的标签",
+    "open": "打开",
+    "remove": "移除 {{repo}}",
+    "shared": "共同标签",
+    "title": "对比",
+    "top": "对比前 {{count}} 个",
+    "what": "是什么",
+    "with_similar": "与最相似的 {{count}} 个仓库并排对比"
+  },
   "data": {
     "all_languages": "全部语言",
     "all_lists": "全部列表",

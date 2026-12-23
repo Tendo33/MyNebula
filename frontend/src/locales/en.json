@@ -27,6 +27,21 @@
     "sync_now": "How to sync",
     "export": "Export"
   },
+  "compare": {
+    "action": "Compare",
+    "add": "Add a repository to compare…",
+    "empty": "Search for repositories to see what they do, how active they are, and how their tags differ, side by side.",
+    "most": "most",
+    "newest": "newest",
+    "only": "Tags only it has",
+    "open": "Open",
+    "remove": "Remove {{repo}}",
+    "shared": "Tags in common",
+    "title": "Compare",
+    "top": "Compare top {{count}}",
+    "what": "What it is",
+    "with_similar": "Compare side by side with the {{count}} most similar repositories"
+  },
   "data": {
     "all_languages": "All languages",
     "all_lists": "All lists",
