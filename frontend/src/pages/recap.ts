@@ -127,7 +127,10 @@ export const mountRecap = (root: HTMLElement): (() => void) => {
           })}</tr>`;
         })}</tbody>
       </table></div>
-      ${r.busiest ? html`<p><a class="link-btn" href="${href('/', { from: r.busiest.month, to: r.busiest.month })}">${t('recap.busiest', { month: monthLabel(r.busiest.month), count: r.busiest.count })}</a></p>` : ''}
+      ${r.busiest ? html`<p>${sentence('recap.busiest', {
+        month: html`${r.busiest.months.map((m, i) => html`${i ? (getLang() === 'zh' ? '、' : ', ') : ''}<a class="link-btn" href="${href('/', { from: m, to: m })}">${monthLabel(m)}</a>`)}`,
+        count: html`${r.busiest.count}`,
+      })}</p>` : ''}
     </section>`;
   };
 
@@ -197,10 +200,8 @@ export const mountRecap = (root: HTMLElement): (() => void) => {
     const { data } = store;
     root.innerHTML = html`<div class="recap-page"><div class="recap-inner">
       <header class="recap-head" data-region="head"></header>
-      <div class="recap-stage">
-        <div class="graph-host" data-region="map"></div>
-        <div class="recap-now" aria-hidden="true"><strong data-region="month"></strong><span class="muted tabular" data-region="count"></span></div>
-      </div>
+      <div class="recap-now" aria-hidden="true"><strong data-region="month"></strong><span class="muted tabular" data-region="count"></span></div>
+      <div class="recap-stage" data-act="open"><div class="graph-host" data-region="map"></div></div>
       <div class="recap-controls">
         <button type="button" class="btn btn-outline btn-icon" data-act="play">${icon('play')}</button>
         <input type="range" min="0" value="0" data-scrub aria-label="${t('recap.scrub')}" />
@@ -253,6 +254,22 @@ export const mountRecap = (root: HTMLElement): (() => void) => {
     downloadFile(name, blob, 'image/png');
   };
 
+  /** The repository drawn at a point of the map. */
+  const repoAt = (x: number, y: number): GraphNode | undefined =>
+    recap && map
+      ? [...recap.before, ...recap.repos.slice(0, shown)].reverse().find(({ id }) => {
+          const r = map!.avatarRect(id);
+          return r && Math.hypot(x - (r.left + r.right) / 2, y - (r.top + r.bottom) / 2) <= Math.max(r.width / 2, 10);
+        })
+      : undefined;
+  const onPoint = (e: PointerEvent) => {
+    const stage = (e.target as Element).closest<HTMLElement>('.recap-stage');
+    if (!stage || e.pointerType === 'touch') return;
+    const repo = repoAt(e.clientX, e.clientY);
+    stage.style.cursor = repo ? 'pointer' : '';
+    stage.title = repo?.full_name ?? '';
+  };
+
   renderFrame();
   const onInput = (e: Event) => {
     const input = e.target as HTMLInputElement;
@@ -262,6 +279,7 @@ export const mountRecap = (root: HTMLElement): (() => void) => {
   };
   root.addEventListener('input', onInput);
   root.addEventListener('click', keepPlace);
+  root.addEventListener('pointermove', onPoint);
   const cleanups = [
     store.subscribe(['data'], renderFrame),
     onRoute((route) => {
@@ -277,6 +295,13 @@ export const mountRecap = (root: HTMLElement): (() => void) => {
         renderPeriod(true);
         qs(root, `.toggle-item[data-id="${next}"]`)?.focus({ preventScroll: true });
       },
+      open: (_, e) => {
+        const { clientX, clientY } = e as MouseEvent;
+        const repo = repoAt(clientX, clientY);
+        if (!repo) return;
+        history.replaceState({ ...history.state, recapTop: qs(root, '.recap-page').scrollTop }, '');
+        location.hash = href('/', { node: String(repo.id) });
+      },
       save: (btn) => void save(btn),
     }),
   ];
@@ -285,6 +310,7 @@ export const mountRecap = (root: HTMLElement): (() => void) => {
     map?.destroy();
     root.removeEventListener('input', onInput);
     root.removeEventListener('click', keepPlace);
+    root.removeEventListener('pointermove', onPoint);
     cleanups.forEach((fn) => fn());
   };
 };

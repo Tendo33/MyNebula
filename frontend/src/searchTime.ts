@@ -8,6 +8,8 @@ export interface TimeWindow {
   /** Inclusive ISO days; a missing side is open. */
   from?: string;
   to?: string;
+  /** Everything outside it: `-updated:2025`. */
+  not?: boolean;
 }
 
 const DAY = 86_400_000;
@@ -18,6 +20,7 @@ const iso = (ms: number): string => new Date(ms).toISOString().slice(0, 10);
 const pad = (n: number): string => String(n).padStart(2, '0');
 const lastDay = (year: number, month: number): number => new Date(Date.UTC(year, month, 0)).getUTCDate();
 const year = (y: number): Range => ({ from: `${y}-01-01`, to: `${y}-12-31` });
+const day = (y: number, m: number, d: number): Range | null => (d <= lastDay(y, m) ? { from: `${y}-${pad(m)}-${pad(d)}`, to: `${y}-${pad(m)}-${pad(d)}` } : null);
 const month = (y: number, m: number): Range => ({ from: `${y}-${pad(m)}-01`, to: `${y}-${pad(m)}-${pad(lastDay(y, m))}` });
 /** The same day `months` earlier, or that month's last day when it has no such day. */
 const monthsBefore = (now: number, months: number): string => {
@@ -47,6 +50,11 @@ const unitOf = (raw: string): string => raw.replace(/^个/, '');
 
 /** Nothing was pushed for a while: "半年没更新", "停更", "unmaintained". */
 const STALE: [RegExp, (m: RegExpMatchArray, now: number) => Range][] = [
+  // "去年没更新": the last commit is from before that year.
+  [new RegExp(`(?:(今年|去年|前年)|${YEAR}\\s*年)(?:以来|以后|之后|起|后)?(?:就|都|一直)?(?:没有?|未)(?:再)?(?:更新|维护|提交)(?:过)?`), (m, now) => {
+    const y = m[2] ? +m[2] : new Date(now).getUTCFullYear() - ['今年', '去年', '前年'].indexOf(m[1]);
+    return { to: `${y - 1}-12-31` };
+  }],
   [/半年(?:多|以上)?(?:都)?(?:没有?|未)(?:更新|维护|提交)(?:过)?/, (_, now) => ({ to: monthsBefore(now, 6) })],
   [new RegExp(`${NUM}${UNIT}(?:多|以上)?(?:都)?(?:没有?|未)(?:更新|维护|提交)(?:过)?`), (m, now) => ({ to: ago(now, amount(m[1]), unitOf(m[2])) })],
   [new RegExp(`(?:not updated|no commits|no updates) (?:in|for) (?:over )?${NUM} ${UNIT}`), (m, now) => ({ to: ago(now, amount(m[1]), m[2]) })],
@@ -54,6 +62,13 @@ const STALE: [RegExp, (m: RegExpMatchArray, now: number) => Range][] = [
 ];
 
 const WHEN: [RegExp, (m: RegExpMatchArray, now: number, y: number, mo: number) => Range | null][] = [
+  [new RegExp(`${YEAR}\\s*年\\s*(1[0-2]|0?[1-9])\\s*月\\s*(3[01]|[12]\\d|0?[1-9])\\s*[日号]`), (m) => day(+m[1], +m[2], +m[3])],
+  [new RegExp(`\\b(?:on )?${YEAR}-(0[1-9]|1[0-2])-(3[01]|[12]\\d|0[1-9])\\b`), (m) => day(+m[1], +m[2], +m[3])],
+  [new RegExp(`\\b(?<=(?:before|after|until) )${YEAR}\\b(?!-)`), (m) => year(+m[1])],
+  // Not "6月以前", which is a calendar month.
+  [new RegExp(`(?<![\\d年])(?!(?:\\d+|[一二三四五六七八九十]+)\\s*月)${NUM}\\s*${UNIT}(?:以前|之前|前)(?!端)`), (m, now) => ({ to: ago(now, amount(m[1]), unitOf(m[2])) })],
+  [new RegExp(`\\b(?:over |more than )?${NUM} ${UNIT} ago\\b`), (m, now) => ({ to: ago(now, amount(m[1]), m[2]) })],
+  [/\bpast (year|month|week)\b/, (m, now) => ({ from: ago(now, 1, m[1]) })],
   [new RegExp(`${YEAR}\\s*年\\s*(1[0-2]|0?[1-9])\\s*月份?`), (m) => month(+m[1], +m[2])],
   [new RegExp(`${YEAR}\\s*年`), (m) => year(+m[1])],
   [/(前年|去年|今年)(?:的)?\s*(?:(1[0-2]|0?[1-9])\s*月份?)?/, (m, _, y) => {
@@ -69,7 +84,7 @@ const WHEN: [RegExp, (m: RegExpMatchArray, now: number, y: number, mo: number) =
   [/(?:最近|近|过去)半年/, (_, now) => ({ from: monthsBefore(now, 6) })],
   [new RegExp(`(?:最近|近|过去)\\s*${NUM}\\s*${UNIT}(?:内|以内|里)?`), (m, now) => ({ from: ago(now, amount(m[1]), unitOf(m[2])) })],
   [new RegExp(`(?:in|over|within)?\\s*\\b(?:the )?(?:last|past) ${NUM} ${UNIT}`), (m, now) => ({ from: ago(now, amount(m[1]), m[2]) })],
-  [/\b(?:in |from |during )?(last|this) (year|month|week)\b/, (m, now, y, mo) => {
+  [/\b(?:in |from |during )?(last|this) (year|month|week)\b(?! in )/, (m, now, y, mo) => {
     const back = m[1] === 'last' ? 1 : 0;
     if (m[2] === 'year') return year(y - back);
     if (m[2] === 'week') return week(now, back);
@@ -79,11 +94,12 @@ const WHEN: [RegExp, (m: RegExpMatchArray, now: number, y: number, mo: number) =
   [new RegExp(`\\b(?:in |from |during )?${YEAR}-(0[1-9]|1[0-2])\\b`), (m) => month(+m[1], +m[2])],
   [new RegExp(`\\bsince ${YEAR}\\b`), (m) => ({ from: `${m[1]}-01-01` })],
   [new RegExp(`\\b(?:in|from|during) ${YEAR}\\b`), (m) => year(+m[1])],
-  [new RegExp(`^${YEAR}$`), (m) => year(+m[1])],
+  [new RegExp(`^${YEAR}$`), (m, _, y) => (+m[1] <= y ? year(+m[1]) : null)],
   [/\byesterday\b/, (_, now) => ({ from: iso(now - DAY), to: iso(now - DAY) })],
-  [/\btoday\b/, (_, now) => ({ from: iso(now), to: iso(now) })],
+  // On its own it is a common word in names.
+  [/\btoday\b(?=.*\b(?:starred|saved|added|updated)\b)|(?<=\b(?:starred|saved|added|updated)\b.*)\btoday\b/, (_, now) => ({ from: iso(now), to: iso(now) })],
   // A bare month is the latest one that has begun.
-  [/(?<![\d年])(1[0-2]|0?[1-9])\s*月份?(?!\d)/, (m, _, y, mo) => month(+m[1] > mo ? y - 1 : y, +m[1])],
+  [/(?<![\d年])(1[0-2]|0?[1-9])\s*月份?(?![\d天])/, (m, _, y, mo) => month(+m[1] > mo ? y - 1 : y, +m[1])],
   [/最近|近期|\brecent(?:ly)?\b|\blately\b/, (_, now) => ({ from: monthsBefore(now, RECENT_MONTHS) })],
 ];
 
@@ -92,6 +108,25 @@ function week(now: number, back: number): Range {
   const monday = now - ((new Date(now).getUTCDay() + 6) % 7) * DAY - back * 7 * DAY;
   return { from: iso(monday), to: iso(monday + 6 * DAY) };
 }
+
+/** "2024年以前", "before june 2025": the range named is one end of the one that is meant. */
+const BEFORE_ZH = /^\s*(?:以前|之前|前(?!端))/;
+const SINCE_ZH = /^\s*(?:以后|之后|以来|至今|起)/;
+const SIDE_EN = /\b(before|until|after) $/;
+const shift = (day: string, by: number) => iso(Date.parse(day) + by * DAY);
+const sided = (text: string, m: RegExpMatchArray, range: Range): { range: Range; start: number; end: number } => {
+  const [start, end] = [m.index!, m.index! + m[0].length];
+  if (range.from && range.to) {
+    const tail = text.slice(end);
+    const en = text.slice(0, start).match(SIDE_EN);
+    const before = tail.match(BEFORE_ZH);
+    const since = tail.match(SINCE_ZH);
+    if (before) return { range: { to: shift(range.from, -1) }, start, end: end + before[0].length };
+    if (since) return { range: { from: range.from }, start, end: end + since[0].length };
+    if (en) return { range: en[1] === 'after' ? { from: shift(range.to, 1) } : { to: en[1] === 'until' ? range.to : shift(range.from, -1) }, start: en.index!, end };
+  }
+  return { range, start, end };
+};
 
 const UPDATED = /(?:有|还在)?(?:更新|维护|提交)过?的?|\b(?:updated|maintained|active)\b/;
 const STARRED = /(?:我)?(?:新)?(?:收藏|加星|标星|星标|点星|关注|star(?![a-z]))\s*(?:过|了)?的?|\b(?:i )?(?:starred|saved|added|bookmarked|star)\b/;
@@ -112,10 +147,11 @@ export const readTime = (text: string, now = Date.now()): { window: TimeWindow; 
     const m = text.match(pattern);
     const found = m && range(m, local, d.getUTCFullYear(), d.getUTCMonth() + 1);
     if (!found) continue;
-    const rest = cut(text, m);
+    const { range: meant, start, end } = sided(text, m, found);
+    const rest = `${text.slice(0, start)} ${text.slice(end)}`;
     const verb = rest.match(STARRED) ?? rest.match(UPDATED);
     const field: TimeField = verb && !STARRED.test(rest) ? 'updated' : 'starred';
-    return { window: { field, ...found }, rest: tidy(verb ? cut(rest, verb) : rest) };
+    return { window: { field, ...meant }, rest: tidy(verb ? cut(rest, verb) : rest) };
   }
   return null;
 };
@@ -141,7 +177,17 @@ export const readTimeValue = (value: string): Range | null => {
   return { to: m[1] === '<=' ? at.to : iso(Date.parse(at.from!) - DAY) };
 };
 
-export const inWindow = ({ from, to }: TimeWindow, value: string | null | undefined): boolean => {
-  const day = value?.slice(0, 10);
-  return Boolean(day && (!from || day >= from) && (!to || day <= to));
+/** Compared by the visitor's calendar, which is also how the dates are shown. */
+const localDay = (value: string): string => {
+  const d = new Date(value);
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 };
+
+export const inWindow = ({ from, to, not }: TimeWindow, value: string | null | undefined): boolean => {
+  if (!value) return false;
+  const on = localDay(value);
+  return ((!from || on >= from) && (!to || on <= to)) !== Boolean(not);
+};
+
+export const inTimes = (times: readonly TimeWindow[], repo: { starred_at?: string | null; last_commit_time?: string | null }): boolean =>
+  times.every((w) => inWindow(w, w.field === 'starred' ? repo.starred_at : repo.last_commit_time));

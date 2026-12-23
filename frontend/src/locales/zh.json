@@ -216,6 +216,7 @@
     "time_this_year": "今年收藏的",
     "time_last_year": "去年收藏的",
     "time_stale": "很久没更新的",
+    "time_not": "不在 {{range}}",
     "time_starred": "收藏时间：{{range}}。",
     "time_updated": "最后更新：{{range}}。",
     "time_since": "{{date}} 起",

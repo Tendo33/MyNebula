@@ -18,6 +18,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - On the Data page, the first click on Stars, Starred, or Last commit puts the largest or newest first.
 
 ### Fixed
+- Going back while the search dialog is open closes it instead of changing the page behind it.
+- Topic names are no longer cut off after the sidebar is hidden and shown again.
 - On a phone, topic names near the edge of the map are moved inwards instead of being cut off.
 - Clicking a bar on the timeline selects that month. It used to select a neighbouring month for more than half of the bars.
 - On the Graph page, Back undoes one step at a time — a repository, a followed relation, a filter — and returns to the view from before, instead of leaving the page.

@@ -43,10 +43,10 @@ export const searchReasons = (hit: SearchHit | undefined, limit = 3): Raw => {
 
 /** Says out loud how the query was read: which time it means, and which misspelled word was read as another one. */
 export const searchNote = (hits: SearchHits): string => {
-  const times = (hits.times ?? []).map(({ field, from, to }) => {
+  const times = (hits.times ?? []).map(({ field, from, to, not }) => {
     const day = (iso: string) => formatDate(`${iso}T12:00:00`);
     const range = from && to ? (from === to ? day(from) : `${day(from)} — ${day(to)}`) : t(from ? 'search.time_since' : 'search.time_before', { date: day((from ?? to)!) });
-    return t(`search.time_${field}`, { range });
+    return t(`search.time_${field}`, { range: not ? t('search.time_not', { range }) : range });
   });
   const corrected = hits.corrections?.length
     ? [t('search.corrected', { from: hits.corrections.map((c) => c.from).join(' '), to: hits.corrections.map((c) => c.to).join(' ') })]

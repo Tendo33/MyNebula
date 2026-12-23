@@ -144,6 +144,8 @@ export class GraphCanvas {
   private labelled: ReadonlySet<MapNode> = new Set();
   /** What the current placement was made for; empty = place again on the next frame. */
   private labelKey = '';
+  /** Where the map was last centred: names kept inside the stage depend on it. */
+  private fitAt = '';
   private placedAt = 0;
   private textWidths = new Map<string, number>();
   private summaryLines = new Map<number, string[]>();
@@ -1026,7 +1028,8 @@ export class GraphCanvas {
     // Close up most of the map is off screen; only the part around the stage needs labels, redone as it moves.
     const near = k >= NAMES_FROM * 1.5;
     const [cellX, cellY] = near ? [Math.round((x / this.width) * 2), Math.round((y / this.height) * 2)] : [0, 0];
-    const key = `${k.toFixed(3)}|${hover ?? ''}|${cellX},${cellY}`;
+    if (!this.userInteracted) this.fitAt = `${Math.round(x)},${Math.round(y)}`;
+    const key = `${k.toFixed(3)}|${hover ?? ''}|${cellX},${cellY}|${this.fitAt}`;
     if (this.labelKey === key && !this.travel) return false;
     if (this.labelKey && now - this.placedAt < PLACE_MS) return true;
     this.labelKey = key;

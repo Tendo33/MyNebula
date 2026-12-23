@@ -1,5 +1,5 @@
 import { normalizeTag } from '../../pipeline/synonyms.ts';
-import { inWindow, readTime, readTimeValue, type TimeWindow } from './searchTime';
+import { inTimes, readTime, readTimeValue, type TimeWindow } from './searchTime';
 import type { GraphNode } from './types';
 
 export { normalizeTag };
@@ -40,7 +40,7 @@ interface ParsedQuery {
   hasOperators: boolean;
 }
 
-const TIME_OPERATOR = /(?:^|\s)(?:starred|updated):\S/;
+const TIME_OPERATOR = /(?:^|\s)-?(?:starred|updated):\S/;
 
 const LANG_ALIASES: Record<string, string> = {
   ts: 'typescript',
@@ -114,10 +114,10 @@ export const parseQuery = (query: string | null | undefined): ParsedQuery => {
           continue;
         }
       }
-      if ((key === 'starred' || key === 'updated') && !neg) {
+      if (key === 'starred' || key === 'updated') {
         const range = readTimeValue(val);
         if (range) {
-          out.times.push({ field: key, ...range });
+          out.times.push({ field: key, ...range, ...(neg ? { not: true } : {}) });
           out.hasOperators = true;
           continue;
         }
@@ -216,7 +216,7 @@ export const matchesOperators = (p: ParsedQuery, repo: GraphNode): boolean => {
   const stars = repo.stargazers_count;
   if (p.minStars !== null && (p.minInclusive ? stars < p.minStars : stars <= p.minStars)) return false;
   if (p.maxStars !== null && (p.maxInclusive ? stars > p.maxStars : stars >= p.maxStars)) return false;
-  if (!p.times.every((w) => inWindow(w, w.field === 'starred' ? repo.starred_at : repo.last_commit_time))) return false;
+  if (!inTimes(p.times, repo)) return false;
   const lang = (repo.language ?? '').toLowerCase();
   if (p.langs.length && !p.langs.includes(lang)) return false;
   if (lang && p.excludeLangs.includes(lang)) return false;

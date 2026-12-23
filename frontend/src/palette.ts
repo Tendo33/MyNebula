@@ -16,6 +16,7 @@ import {
 } from './search';
 import { createRepoSearch, textCoverage, type SearchHit, type SearchHits } from './searchIndex';
 import { hasActiveFilters, recentTimelineRange } from './filters';
+import { inTimes } from './searchTime';
 import { store } from './store';
 import { getTheme, setTheme } from './theme';
 import type { ClusterInfo, GraphNode } from './types';
@@ -166,8 +167,11 @@ export const buildResults = (
   }
   if (facetsOff) return results;
   if (filter === 'all' || filter === 'clusters') {
-    clusters.filter((c) => c.name.toLowerCase().includes(norm) || textCoverage(norm, [c.name, c.description, ...(c.keywords ?? [])]) > 0.5).slice(0, 5).forEach((c) =>
-      results.push({ type: 'cluster', id: c.id, title: c.name || t('search.cluster_fallback_name', { id: c.id }), subtitle: c.description, meta: t('search.repo_count', { count: c.repo_count }), data: c }),
+    // With a time in the query, a topic counts what falls in it, and is left out when nothing does.
+    const times = search(norm).times;
+    const countOf = (c: ClusterInfo) => (times ? nodes.filter((n) => n.cluster_id === c.id && inTimes(times, n)).length : c.repo_count);
+    clusters.filter((c) => c.name.toLowerCase().includes(norm) || textCoverage(norm, [c.name, c.description, ...(c.keywords ?? [])]) > 0.5).filter((c) => !times || countOf(c)).slice(0, 5).forEach((c) =>
+      results.push({ type: 'cluster', id: c.id, title: c.name || t('search.cluster_fallback_name', { id: c.id }), subtitle: c.description, meta: t('search.repo_count', { count: countOf(c) }), data: c }),
     );
   }
   const facets = filter === 'all' || filter === 'languages' || filter === 'tags' ? cachedFacetsFor(nodes) : null;
@@ -422,6 +426,8 @@ export const initPalette = (): void => {
     renderBody();
   });
 
+  // Back changes the page underneath, so the dialog goes too.
+  window.addEventListener('popstate', () => close());
   window.addEventListener('keydown', (e) => {
     if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
       e.preventDefault();

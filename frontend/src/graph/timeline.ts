@@ -35,16 +35,19 @@ const yearRow = (points: TimelinePoint[], range: [number, number] | null): Raw =
     })}
   </div>`;
 
+/**
+ * The same height with and without a range: pressing a bar redraws this, and a finger that lifts over a row that has
+ * moved clicks whatever is there now.
+ */
 export const renderTimeline = (points: TimelinePoint[], range: [number, number] | null): Raw => {
   if (!points.length) return html``;
   const max = Math.max(...points.map((p) => p.count), 1);
   const inRange = (i: number) => !range || (i >= range[0] && i <= range[1]);
+  const [from, to] = range ?? [0, points.length - 1];
   return html`<section class="rail-section timeline">
     <div class="rail-section-head">
       <h2>${t('graph.timeline')}</h2>
-      ${range
-        ? html`<button class="link-btn" data-act="timeline-clear">${t('common.clear')}</button>`
-        : html`<span class="dim small tabular">${monthLabel(points[0].date)} — ${monthLabel(points[points.length - 1].date)}</span>`}
+      ${range ? html`<button class="link-btn" data-act="timeline-clear">${t('common.clear')}</button>` : ''}
     </div>
     <div class="timeline-bars" data-timeline>
       ${points.map(
@@ -62,18 +65,14 @@ export const renderTimeline = (points: TimelinePoint[], range: [number, number] 
       )}
     </div>
     ${yearRow(points, range)}
-    ${range
-      ? html`<div class="timeline-summary small">
-          ${step(-1, range[0] === 0)}
-          <span class="timeline-range">
-            <span class="muted">${range[0] === range[1] ? monthLabel(points[range[0]].date) : `${monthLabel(points[range[0]].date)} — ${monthLabel(points[range[1]].date)}`}</span>
-            <strong>${t('search.repo_count', {
-              count: points.slice(range[0], range[1] + 1).reduce((sum, p) => sum + p.count, 0),
-            })}</strong>
-          </span>
-          ${step(1, range[1] === points.length - 1)}
-        </div>`
-      : ''}
+    <div class="timeline-summary small">
+      ${step(-1, from === 0)}
+      <span class="timeline-range">
+        <span class="muted">${from === to ? monthLabel(points[from].date) : `${monthLabel(points[from].date)} — ${monthLabel(points[to].date)}`}</span>
+        <strong>${t('search.repo_count', { count: points.slice(from, to + 1).reduce((sum, p) => sum + p.count, 0) })}</strong>
+      </span>
+      ${step(1, to === points.length - 1)}
+    </div>
   </section>`;
 };
 
@@ -133,8 +132,9 @@ export const attachTimelineBrush = (
     window.removeEventListener('pointerup', onUp);
     window.removeEventListener('pointercancel', onUp);
     if (!drag) return;
-    if (!drag.moved && drag.toggleOff) {
-      commit(null);
+    if (!drag.moved) {
+      // A press that never moved is about that one month, whatever range it lands in.
+      commit(drag.toggleOff ? null : [drag.startIndex, drag.startIndex]);
       drag = null;
       return;
     }

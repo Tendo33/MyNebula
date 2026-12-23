@@ -33,7 +33,7 @@ describe('recap', () => {
     expect(r.columns).toHaveLength(12);
     expect(r.topics).toEqual([{ clusterId: 2, total: 2, counts: [1, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0] }]);
     expect(r.focus).toEqual({ now: 2, was: 1 });
-    expect(r.busiest).toEqual({ month: '2026-05', count: 2 });
+    expect(r.busiest).toEqual({ months: ['2026-05'], count: 2 });
     expect(r.opened.map((o) => [o.clusterId, o.repo.id])).toEqual([[2, 4]]);
   });
 

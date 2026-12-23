@@ -39,11 +39,28 @@ describe('time in a query', () => {
     ['recently updated', 'updated|2026-09-23||'],
     ['stale', 'updated||2026-06-23|'],
     ['2025', 'starred|2025-01-01|2025-12-31|'],
+    ['2024年以前', 'starred||2023-12-31|'],
+    ['2024年之前收藏的 rag', 'starred||2023-12-31|rag'],
+    ['2025年6月以前', 'starred||2025-05-31|'],
+    ['6月以前收藏的', 'starred||2026-05-31|'],
+    ['2025年以后收藏的', 'starred|2025-01-01||'],
+    ['before 2024', 'starred||2023-12-31|'],
+    ['rag starred before june 2025', 'starred||2025-05-31|rag'],
+    ['updated after 2025', 'updated|2026-01-01||'],
+    ['三个月前收藏的', 'starred||2026-09-23|'],
+    ['starred 2 years ago', 'starred||2024-12-23|'],
+    ['去年没更新的', 'updated||2024-12-31|'],
+    ['2025年以来没更新', 'updated||2024-12-31|'],
+    ['2025-06-15', 'starred|2025-06-15|2025-06-15|'],
+    ['2025年6月15日', 'starred|2025-06-15|2025-06-15|'],
+    ['past year', 'starred|2025-12-23||'],
+    ['starred today', 'starred|2026-12-23|2026-12-23|'],
+    ['2024年前端', 'starred|2024-01-01|2024-12-31|前端'],
   ])('reads "%s"', (query, expected) => {
     expect(read(query)).toBe(expected);
   });
 
-  it.each(['pdf 转 markdown', 'llama 2024', 'agent memory', 'gpt-4', '12 factor agents', 'may the force', '更新日志', 'activepieces', 'calendar'])('leaves "%s" alone', (query) => {
+  it.each(['pdf 转 markdown', 'llama 2024', 'agent memory', 'gpt-4', '12 factor agents', 'may the force', '更新日志', 'activepieces', 'calendar', '2048', 'today', '5月天', 'this week in rust'])('leaves "%s" alone', (query) => {
     expect(readTime(query, NOW)).toBeNull();
   });
 
@@ -66,6 +83,7 @@ describe('time in a query', () => {
     const search = createRepoSearch([repo(1, '2025-03-01T00:00:00Z', 'agent'), repo(2, '2024-03-01T00:00:00Z', 'agent'), repo(3, '2025-04-01T00:00:00Z', 'database')]);
     expect([...search('2025年收藏的 agent').keys()]).toEqual([1]);
     expect([...search('starred:2025').keys()].sort()).toEqual([1, 3]);
+    expect([...search('-starred:2025').keys()]).toEqual([2]);
     expect(isOperatorOnlyQuery('2025年收藏的')).toBe(true);
     expect(parseQuery('starred:2025 agent').terms).toEqual(['agent']);
   });

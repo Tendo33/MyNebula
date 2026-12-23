@@ -33,7 +33,8 @@ export interface Recap {
   focus: { now: number; was: number | null } | null;
   /** The leading topic of every year with stars, oldest first. */
   path: { year: string; clusterId: number }[];
-  busiest: { month: string; count: number } | null;
+  /** The month with the most stars; several when they tie. */
+  busiest: { months: string[]; count: number } | null;
   /** Topics whose first repository was starred in this period, with that repository. */
   opened: { clusterId: number; repo: GraphNode }[];
   rediscover: Rediscovery[];
@@ -116,7 +117,7 @@ export const buildRecap = (nodes: readonly GraphNode[], period: Period, neighbor
     opened.push({ clusterId: repo.cluster_id, repo });
   }
 
-  const busiest = [...months].sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1))[0];
+  const most = Math.max(0, ...months.values());
   return {
     period,
     repos,
@@ -128,7 +129,7 @@ export const buildRecap = (nodes: readonly GraphNode[], period: Period, neighbor
       const clusterId = topTopic(inYear(year));
       return clusterId == null ? [] : [{ year, clusterId }];
     }),
-    busiest: busiest ? { month: busiest[0], count: busiest[1] } : null,
+    busiest: most ? { months: [...months].filter(([, count]) => count === most).map(([month]) => month), count: most } : null,
     opened,
     rediscover: findRediscoveries(starred, repos, neighbors, now),
   };

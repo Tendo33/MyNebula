@@ -216,6 +216,7 @@
     "time_this_year": "starred this year",
     "time_last_year": "starred last year",
     "time_stale": "not updated in 6 months",
+    "time_not": "outside {{range}}",
     "time_starred": "Starred {{range}}.",
     "time_updated": "Last updated {{range}}.",
     "time_since": "since {{date}}",
