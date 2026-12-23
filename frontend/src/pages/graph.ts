@@ -8,7 +8,7 @@ import { avatarUrl, html, onAction, qs } from '../html';
 import { t } from '../i18n';
 import { icon } from '../icons';
 import { openPalette, shortcutLabel } from '../palette';
-import { currentRoute, href, navigate, onRoute, type Route } from '../router';
+import { currentRoute, href, mirror, navigate, onRoute, type Route } from '../router';
 import { renderSelect } from '../select';
 import { site } from '../site';
 import { store } from '../store';
@@ -61,7 +61,7 @@ const applyRoute = (route: Route): [number, number] | null => {
 const writeRoute = (pathPair: [number, number] | null = null) => {
   const { filters } = store;
   const months = monthsFromTimeRange(store.data?.timeline ?? [], filters.timeRange);
-  navigate(
+  mirror(
     '/',
     writeGraphLink({
       nodeId: store.selectedId,
@@ -75,7 +75,6 @@ const writeRoute = (pathPair: [number, number] | null = null) => {
       to: months.to,
       path: pathPair,
     }),
-    true,
   );
 };
 

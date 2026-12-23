@@ -389,7 +389,11 @@ describe('data page query', () => {
     ];
     expect(sortRepos(summaryNodes, { field: 'summary', direction: 'asc' }).map((n) => n.id)).toEqual([1, 2, 3]);
     expect(nextSort({ field: 'name', direction: 'asc' }, 'name')).toEqual({ field: 'name', direction: 'desc' });
-    expect(nextSort({ field: 'name', direction: 'desc' }, 'stargazers_count').direction).toBe('asc');
+    for (const field of ['stargazers_count', 'starred_at', 'last_commit_time'] as const) {
+      expect(nextSort({ field: 'name', direction: 'desc' }, field).direction).toBe('desc');
+      expect(nextSort({ field, direction: 'desc' }, field).direction).toBe('asc');
+    }
+    expect(nextSort({ field: 'stargazers_count', direction: 'desc' }, 'name').direction).toBe('asc');
   });
 
   it('reads a shared sort, page, and page size', () => {

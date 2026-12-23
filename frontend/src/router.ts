@@ -12,7 +12,7 @@ const locationListeners = new Set<(route: Route) => void>();
 
 const emitLocation = (route: Route) => locationListeners.forEach((fn) => fn(route));
 
-/** Fires for hash changes and silent replaceState, so chrome can follow the URL. */
+/** Fires for hash changes and silent URL updates, so chrome can follow the URL. */
 export const onLocation = (fn: (route: Route) => void): (() => void) => {
   locationListeners.add(fn);
   return () => locationListeners.delete(fn);
@@ -31,16 +31,27 @@ export const href = (path: string, params?: URLSearchParams | Record<string, str
   return `#${path}${query ? `?${query}` : ''}`;
 };
 
-export const navigate = (path: string, params?: URLSearchParams | Record<string, string>, replace = false): void => {
+interface EntryState {
+  /** The address this entry was opened from. */
+  from?: string;
+}
+
+/** Address the current entry was opened from by `mirror(..., true)`. */
+export const openedFrom = (): string | undefined => (history.state as EntryState | null)?.from;
+
+/** Mirrors page state into the URL without navigating; `push` adds a step the Back button can undo. */
+export const mirror = (path: string, params: URLSearchParams | Record<string, string>, push = false): void => {
   const target = href(path, params);
   if (target === location.hash || (target === '#/' && !location.hash)) return;
-  if (replace) {
-    // Silent for pages: used to mirror page state into the URL, not to navigate.
-    history.replaceState(null, '', target);
-    emitLocation(currentRoute());
-  } else {
-    location.hash = target;
-  }
+  if (push) history.pushState({ from: location.hash } satisfies EntryState, '', target);
+  else history.replaceState(history.state, '', target);
+  emitLocation(currentRoute());
+};
+
+export const navigate = (path: string, params?: URLSearchParams | Record<string, string>): void => {
+  const target = href(path, params);
+  if (target === location.hash || (target === '#/' && !location.hash)) return;
+  location.hash = target;
 };
 
 export const onRoute = (fn: (route: Route) => void): (() => void) => {
