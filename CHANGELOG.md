@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.11.0] - 2026-12-23
+
 ### Added
 - **Topic map**: repositories are drawn as avatars ringed in their topic's colour, on topic islands named on the map. Names, then stars and summaries, appear as you zoom in; labels never cover an avatar or each other.
 - **Selection view**: a selected repository's closest neighbours open out around it, and closing returns to the exact view from before.
