@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **Typo recovery in search**: a misspelled word that matches nothing is read as the closest word in the library, and the page says which word it used.
+
+### Changed
+- On the Data page, the first click on Stars, Starred, or Last commit puts the largest or newest first.
+
+### Fixed
+- On the Data page, Back closes an open repository, or returns to the one you came from, instead of leaving the page.
+
 ## [2.11.0] - 2026-12-23
 
 ### Added

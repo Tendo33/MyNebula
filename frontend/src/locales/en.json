@@ -160,6 +160,7 @@
     "filter_by_tag": "Search tag {{tag}}",
     "languages": "Languages",
     "navigate": "Navigate",
+    "corrected": "No match for “{{from}}”. Showing results for “{{to}}”.",
     "noResults": "No results for “{{query}}”",
     "placeholder": "Search repos, topics, languages, or describe what you need…",
     "quick_languages": "Languages",

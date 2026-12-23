@@ -3,15 +3,16 @@ import { currentClusters, readCsvParam } from '../graph/route';
 import { avatarUrl, html, onAction, qs, type Raw } from '../html';
 import { t } from '../i18n';
 import { icon } from '../icons';
-import { currentRoute, navigate, onRoute } from '../router';
+import { currentRoute, href, mirror, onRoute, openedFrom } from '../router';
 import { renderSelect, setSelectValue } from '../select';
 import { site } from '../site';
 import { store } from '../store';
 import { UNCATEGORIZED_LIST_ID, type ClusterInfo, type GraphNode } from '../types';
-import { arrowListNav, avatarMarkup, compactCount, copyWithFeedback, errorState, exportMenu, exportRepos, formatDate, highlightMatch, loadingState, preserveFocus, readExportMenu, reducedMotion, repoNameMarkup, searchReasons, stripInlineCode } from './common';
+import { arrowListNav, avatarMarkup, compactCount, copyWithFeedback, correctionNote, errorState, exportMenu, exportRepos, formatDate, highlightMatch, loadingState, preserveFocus, readExportMenu, reducedMotion, repoNameMarkup, searchReasons, stripInlineCode } from './common';
 import {
   DATA_PAGE_SIZES,
   filterRepos,
+  firstSort,
   nextSort,
   pageContaining,
   readLanguages,
@@ -101,7 +102,7 @@ export const mountData = (root: HTMLElement): (() => void) => {
     q.query = next;
   };
 
-  const syncUrl = () => {
+  const urlParams = (nodeId = selectedId) => {
     const p = new URLSearchParams();
     if (q.query.trim()) p.set('q', q.query.trim());
     const clusters = [...q.clusters].sort((a, b) => a - b);
@@ -111,12 +112,15 @@ export const mountData = (root: HTMLElement): (() => void) => {
     if (q.topic) p.set('topic', q.topic);
     writeLanguages(p, q.languages);
     writeLists(p, q.lists);
-    if (selectedId != null) p.set('node', String(selectedId));
+    if (nodeId != null) p.set('node', String(nodeId));
     writeSort(p, sort);
     if (page > 1) p.set('page', String(page));
     if (pageSize !== DATA_PAGE_SIZES[0]) p.set('size', String(pageSize));
-    navigate('/data', p, true);
+    return p;
   };
+  const syncUrl = (push = false) => mirror('/data', urlParams(), push);
+  /** Address of the list on its own, with no repository open. */
+  const listHref = () => href('/data', urlParams(null));
 
   const hitOf = (r: GraphNode) => (q.query.trim() ? store.search(q.query).get(r.id) : undefined);
   const marksOf = (r: GraphNode) => hitOf(r)?.marks ?? [];
@@ -216,18 +220,25 @@ export const mountData = (root: HTMLElement): (() => void) => {
     if (next >= 0 && next < ids.length) select(ids[next]);
   };
 
-  const select = (id: number | null) => {
+  const markSelectedRow = () =>
+    root.querySelectorAll<HTMLElement>('[data-row]').forEach((row) => row.classList.toggle('is-selected', Number(row.dataset.row) === selectedId));
+
+  /** Opening a repository, or following a related one, is a step Back can undo. Moving along the list is not. */
+  const select = (id: number | null, follow = false) => {
+    const push = id != null && id !== selectedId && (selectedId == null || follow);
     const fromRelated = document.activeElement instanceof HTMLElement && document.activeElement.classList.contains('related-item') && root.contains(document.activeElement);
     if (id !== selectedId) details.relatedTab = 'similar';
     selectedId = id;
     const nextPage = id == null ? null : pageContaining(queryResults().ids, id, pageSize);
     if (nextPage != null && nextPage !== page) {
       page = nextPage;
-      syncUrl();
+      syncUrl(push);
       renderResults(false);
     } else {
-      root.querySelectorAll<HTMLElement>('[data-row]').forEach((row) => row.classList.toggle('is-selected', Number(row.dataset.row) === id));
-      syncUrl();
+      markSelectedRow();
+      // Closing onto the list it was opened from steps back, so no duplicate entry is left behind.
+      if (id == null && openedFrom() === listHref()) history.back();
+      else syncUrl(push);
     }
     if (id != null) [...root.querySelectorAll<HTMLElement>(`[data-row="${id}"]`)].find((r) => r.offsetParent !== null)?.scrollIntoView({ block: 'nearest' });
     renderDetailsRegion();
@@ -266,6 +277,7 @@ export const mountData = (root: HTMLElement): (() => void) => {
       const clearBtn = root.querySelector<HTMLElement>('[data-act="clear-search"]');
       if (clearBtn) clearBtn.hidden = !q.query;
 
+      const corrected = correctionNote(store.search(q.query));
       const totalStars = filtered.reduce((s, r) => s + r.stargazers_count, 0);
       const starsStr = totalStars >= 1_000_000 ? `${(totalStars / 1_000_000).toFixed(1).replace(/\.0$/, '')}M` : compactCount(totalStars);
       el('[data-region="count"]').innerHTML = html`${all.length ? html`<span>${t('data.shown_of_total', { shown: filtered.length, total: all.length })}</span>` : ''}
@@ -317,6 +329,7 @@ export const mountData = (root: HTMLElement): (() => void) => {
 
         const sortedClusters = clusters.map((c) => ({ c, count: clusterCounts.get(c.id) ?? 0 })).filter((x) => x.count > 0 || q.clusters.has(x.c.id)).sort((a, b) => b.count - a.count || a.c.name.localeCompare(b.c.name));
         el('[data-region="chips"]').innerHTML = html`
+          ${corrected ? html`<p class="data-corrected small muted" role="status">${corrected}</p>` : ''}
           ${q.month ? html`<span class="chip chip-on">${icon('calendar')}${q.month}<button class="chip-x" data-act="clear-month" aria-label="${t('common.clear_filter')}">${icon('x')}</button></span>` : ''}
           ${q.topic ? html`<span class="chip chip-on" title="${q.topic}">${icon('tag')}${q.topic}<button class="chip-x" data-act="clear-topic" aria-label="${t('common.clear_filter')}">${icon('x')}</button></span>` : ''}
           ${[...q.lists].sort().map((id) => {
@@ -425,6 +438,7 @@ export const mountData = (root: HTMLElement): (() => void) => {
     store.subscribe(['data'], renderFrame),
     onRoute((next) => {
       if (next.path !== '/data') return;
+      const before = listHref();
       Object.assign(q, {
         query: next.params.get('q') ?? '',
         clusters: parseClusters(next.params),
@@ -439,13 +453,15 @@ export const mountData = (root: HTMLElement): (() => void) => {
       sort = readSort(next.params);
       page = readPage(next.params);
       pageSize = readPageSize(next.params);
-      renderResults();
+      // Only the open repository changed: leave the table, and its scroll position, alone.
+      if (listHref() === before) markSelectedRow();
+      else renderResults();
       renderDetailsRegion();
       syncUrl();
     }),
     onAction(root, 'click', {
       retry: () => void store.load(),
-      select: (btn) => select(Number(btn.dataset.id)),
+      select: (btn) => select(Number(btn.dataset.id), Boolean(btn.closest('[data-region="details"]'))),
       'prev-repo': () => stepSelectedRepo(-1),
       'next-repo': () => stepSelectedRepo(1),
       'close-details': () => select(null),
@@ -579,7 +595,7 @@ export const mountData = (root: HTMLElement): (() => void) => {
       pageSize = Number(target.value);
       update(true, false);
     } else if (target.matches('[data-sort-field]')) {
-      sort = { ...sort, field: target.value as SortField };
+      sort = firstSort(target.value as SortField);
       update(true, false);
     } else if (target.matches('[data-filter-lang]')) {
       q.languages = target.value ? new Set([target.value]) : new Set();

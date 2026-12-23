@@ -127,8 +127,10 @@ export const sortRepos = (nodes: GraphNode[], sort: SortConfig, hits?: SearchHit
   });
 };
 
-export const nextSort = (prev: SortConfig, field: SortField): SortConfig => ({
-  field,
-  direction: prev.field === field && prev.direction === 'asc' ? 'desc' : 'asc',
-});
+/** Numbers and dates start with the largest or newest; words start at A. */
+const DESC_FIRST = new Set<SortField>(['relevance', 'stargazers_count', 'starred_at', 'last_commit_time']);
+export const firstSort = (field: SortField): SortConfig => ({ field, direction: DESC_FIRST.has(field) ? 'desc' : 'asc' });
+
+export const nextSort = (prev: SortConfig, field: SortField): SortConfig =>
+  prev.field === field ? { field, direction: prev.direction === 'asc' ? 'desc' : 'asc' } : firstSort(field);
 

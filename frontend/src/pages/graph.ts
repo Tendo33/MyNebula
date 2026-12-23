@@ -8,7 +8,7 @@ import { avatarUrl, html, onAction, qs } from '../html';
 import { t } from '../i18n';
 import { icon } from '../icons';
 import { openPalette, shortcutLabel } from '../palette';
-import { currentRoute, href, navigate, onRoute, type Route } from '../router';
+import { currentRoute, href, mirror, navigate, onRoute, type Route } from '../router';
 import { renderSelect } from '../select';
 import { site } from '../site';
 import { store } from '../store';
@@ -18,6 +18,7 @@ import {
   avatarMarkup,
   compactCount,
   copyWithFeedback,
+  correctionNote,
   downloadFile,
   emptyState,
   errorState,
@@ -60,7 +61,7 @@ const applyRoute = (route: Route): [number, number] | null => {
 const writeRoute = (pathPair: [number, number] | null = null) => {
   const { filters } = store;
   const months = monthsFromTimeRange(store.data?.timeline ?? [], filters.timeRange);
-  navigate(
+  mirror(
     '/',
     writeGraphLink({
       nodeId: store.selectedId,
@@ -74,7 +75,6 @@ const writeRoute = (pathPair: [number, number] | null = null) => {
       to: months.to,
       path: pathPair,
     }),
-    true,
   );
 };
 
@@ -350,6 +350,7 @@ export const mountGraph = (root: HTMLElement): (() => void) => {
     const clusterMap = new Map(store.data.clusters.map((c) => [c.id, c]));
     const listMap = new Map(store.data.star_lists.map((l) => [l.id, l]));
     const months = monthsFromTimeRange(store.data.timeline, filters.timeRange);
+    const corrected = correctionNote(store.search(filters.query));
     const activeSubcluster = filters.subcluster
       ? store.data.clusters.flatMap((c) => c.subclusters ?? []).find((s) => s.id === filters.subcluster)
       : null;
@@ -367,7 +368,8 @@ export const mountGraph = (root: HTMLElement): (() => void) => {
       ${[...filters.languages].sort().map((lang) => html`<span class="chip chip-on stage-chip">${icon('code')}${lang}<button type="button" class="chip-x" data-act="toggle-language" data-id="${lang}" aria-label="${t('common.clear_filter')}">${icon('x')}</button></span>`)}
       ${months.from ? html`<span class="chip chip-on stage-chip">${icon('calendar')}${months.from === months.to ? months.from : `${months.from} — ${months.to}`}<button type="button" class="chip-x" data-act="timeline-clear" aria-label="${t('common.clear_filter')}">${icon('x')}</button></span>` : ''}
       ${filters.query.trim() ? html`<span class="chip chip-on stage-chip"><button type="button" class="chip-label" data-act="edit-search" title="${t('graph.edit_search')}">${icon('search')}<span class="truncate">${filters.query.trim()}</span></button><button type="button" class="chip-x" data-act="clear-search" aria-label="${t('common.clear_filter')}">${icon('x')}</button></span>` : ''}
-      <button type="button" class="chip stage-chip-clear" data-act="clear-all">${t('common.clear')}</button>`.value;
+      <button type="button" class="chip stage-chip-clear" data-act="clear-all">${t('common.clear')}</button>
+      ${corrected ? html`<span class="stage-corrected small muted" role="status">${corrected}</span>` : ''}`.value;
   };
 
   const renderShortcuts = () => {

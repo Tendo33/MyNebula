@@ -160,6 +160,7 @@
     "filter_by_tag": "搜索标签 {{tag}}",
     "languages": "语言",
     "navigate": "导航",
+    "corrected": "没有找到“{{from}}”，已显示“{{to}}”的结果。",
     "noResults": "未找到与“{{query}}”相关的结果",
     "placeholder": "搜索仓库、主题、语言，或描述你想找的工具…",
     "quick_languages": "语言",
