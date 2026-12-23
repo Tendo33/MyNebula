@@ -32,9 +32,9 @@
 ## Highlights
 
 - **Topic Map** — Starred repositories sit as avatars, ringed in their topic's colour, on labelled topic islands. Zoom in for more names, then details. Select one to spread its closest neighbours around it, and close it to return to the same view.
-- **Shareable Filters & Data Table** — Filter by cluster, GitHub star list, timeline range, or query syntax such as `stars:>1000`. Switch to a sortable Data table with inline details; every filter and selection persists in the URL hash.
-- **Search & Deep Links** — Press `⌘K` / `Ctrl+K` and describe what you need in English or Chinese; results are ranked and show why they matched. Every repository panel exposes summary, tags, GitHub / DeepWiki / zRead links, and ranked related repos.
-- **Incremental Zero-Server Pipeline** — Roughly 3,400 lines of TypeScript run directly by Node 24 with zero runtime dependencies. State lives in `data/cache.json.gz` so daily GitHub Actions syncs only enrich new or changed stars.
+- **Shareable Filters & Data Table** — Filter by topic, GitHub star list, timeline range, or query syntax such as `stars:>1000`. Switch to a sortable Data table with inline details; every filter and selection persists in the URL hash.
+- **Search & Deep Links** — Press `⌘K` / `Ctrl+K` and describe what you need in English or Chinese; results are ranked and show why they matched. The details panel gives the summary, tags, a clone command, ranked related repos, and GitHub / DeepWiki / zRead links on `G` / `D` / `Z`.
+- **Incremental Zero-Server Pipeline** — Roughly 3,600 lines of TypeScript run directly by Node 24 with zero runtime dependencies. State lives in `data/cache.json.gz` so daily GitHub Actions syncs only enrich new or changed stars.
 - **Graceful Multi-Tier Degradation** — Only `GITHUB_TOKEN` is required. Omit `LLM_API_KEY` to embed descriptions, topics, and READMEs directly; omit `EMBEDDING_API_KEY` too to link and cluster from GitHub metadata alone at zero cost.
 - **Configurable Site Identity** — Edit site name, tagline, icon, theme colour, default language, and public URL in `site.config.json`, override via `SITE_*` Actions variables, or publish changes directly from **Settings › Site**.
 
@@ -85,13 +85,13 @@ For reference, an initial sync of 225 stars with LLM summaries took about 5 minu
 <p align="center">
   <img src="docs/screenshots/graph.webp" alt="The graph view: 225 starred repositories as avatars ringed in their topic's colour, each topic named on the map, with the topic list down the left" width="100%" />
   <br />
-  <sub><strong>Semantic Constellation View</strong> — 225 starred repositories rendered as logos and clustered automatically by topic, with cluster and star-list filters along the left rail</sub>
+  <sub><strong>Topic Map</strong> — 225 starred repositories as avatars, grouped into named topic islands, with the topic list and star-list filters on the left</sub>
 </p>
 
 <p align="center">
   <img src="docs/screenshots/details.webp" alt="A repository selected: its neighbours open out around it, and the panel on the right says what it is, then its tags, facts and related repositories" width="100%" />
   <br />
-  <sub><strong>Neighbour Inspection &amp; Detail Drawer</strong> — Selecting a repository opens its closest neighbours out around it, while the right panel gives the summary, external links, tags, stars, and ranked related repos</sub>
+  <sub><strong>Selection View &amp; Details Panel</strong> — Selecting a repository opens its closest neighbours out around it, while the right panel gives the summary, external links, tags, stars, and ranked related repos</sub>
 </p>
 
 ## Architecture
