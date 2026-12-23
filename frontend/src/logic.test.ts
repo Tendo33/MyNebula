@@ -120,6 +120,18 @@ describe('search', () => {
     expect(isOperatorOnlyQuery('lang:ts mcp')).toBe(false);
     expect(buildLanguageFacets(Array.from({ length: 12 }, (_, i) => node(i + 1, { language: `Lang${i}` })), Infinity)).toHaveLength(12);
   });
+
+  it('reads a misspelled word as the closest one in the library and says so', () => {
+    const repo = (id: number, name: string, tags: string[] = []): GraphNode => ({ id, name, full_name: `acme/${name}`, owner: 'acme', html_url: '', stargazers_count: 1, cluster_id: null, star_list_ids: [], ai_tags: tags });
+    const search = createRepoSearch([repo(1, 'firecrawl'), repo(2, 'pytorch-lab', ['PyTorch']), repo(3, 'rust-ui')]);
+    expect([...search('firecral').keys()]).toEqual([1]);
+    expect(search('firecral').corrections).toEqual([{ from: 'firecral', to: 'firecrawl' }]);
+    expect([...search('pytorhc').keys()]).toEqual([2]);
+    // A correct word is left alone, and short or unrelated words are not guessed at.
+    expect(search('firecrawl').corrections).toBeUndefined();
+    expect(search('rsu').size).toBe(0);
+    expect(search('weather').size).toBe(0);
+  });
 });
 
 describe('semantic path finder', () => {

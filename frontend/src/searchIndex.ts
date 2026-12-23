@@ -15,7 +15,14 @@ export interface SearchHit {
   /** Words to highlight, including the synonyms that matched. */
   marks: string[];
 }
-export type SearchHits = ReadonlyMap<number, SearchHit>;
+export interface Correction {
+  from: string;
+  to: string;
+}
+export type SearchHits = ReadonlyMap<number, SearchHit> & {
+  /** Misspelled words that were read as the closest word in the library. */
+  readonly corrections?: readonly Correction[];
+};
 
 interface Term {
   text: string;
@@ -50,6 +57,9 @@ const ENOUGH_FULL = 5;
 const STRICT_COVERAGE = 0.8;
 const UNKNOWN_SHARE = 0.1;
 const TAG_PAIR_BONUS = 0.8;
+/** Shorter words are one letter from too many others to guess at. */
+const MIN_TYPO_LENGTH = 4;
+const LONG_WORD = 8;
 /** Typing a repository's name should put it first. */
 const NAME_BONUS = { exact: 8, prefix: 2 };
 
@@ -119,6 +129,37 @@ export const queryTerms = (query: string | null | undefined): Term[] => {
     terms.push({ text, variants: (LEXICON.get(text) ?? []).filter((v) => v !== text), weight: WEAK_WORDS.has(text) ? 0.25 : 1 });
   }
   return terms;
+};
+
+/** Edits between two words, counting swapped neighbours as one. Stops at `max` and returns `max + 1`. */
+const editDistance = (a: string, b: string, max: number): number => {
+  if (Math.abs(a.length - b.length) > max) return max + 1;
+  let before: number[] = [];
+  let prev = Array.from({ length: b.length + 1 }, (_, j) => j);
+  for (let i = 1; i <= a.length; i += 1) {
+    const row = [i];
+    for (let j = 1; j <= b.length; j += 1) {
+      row[j] = Math.min(prev[j] + 1, row[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+      if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) row[j] = Math.min(row[j], before[j - 2] + 1);
+    }
+    if (Math.min(...row) > max) return max + 1;
+    [before, prev] = [prev, row];
+  }
+  return prev[b.length];
+};
+
+/** The closest word the library uses, or null. The first letter must agree: people rarely miss it. */
+export const closestWord = (word: string, vocabulary: ReadonlyMap<string, number>): string | null => {
+  if (word.length < MIN_TYPO_LENGTH || !/^[a-z][a-z0-9]*$/.test(word)) return null;
+  const max = word.length >= LONG_WORD ? 2 : 1;
+  let best: { word: string; distance: number; count: number } | null = null;
+  for (const [candidate, count] of vocabulary) {
+    if (candidate[0] !== word[0] || candidate.length < MIN_TYPO_LENGTH) continue;
+    const distance = editDistance(word, candidate, max);
+    if (distance > max) continue;
+    if (!best || distance < best.distance || (distance === best.distance && count > best.count)) best = { word: candidate, distance, count };
+  }
+  return best?.word ?? null;
 };
 
 const fieldText = (value: string): FieldText => {
@@ -208,16 +249,38 @@ export const textCoverage = (query: string, values: (string | null | undefined)[
 export const createRepoSearch = (nodes: readonly GraphNode[]): ((query: string) => SearchHits) => {
   let docs: Doc[] | null = null;
   let last: { query: string; hits: SearchHits } | null = null;
+  let vocabulary: Map<string, number> | null = null;
+
+  /** Words from names, tags, and languages. Summaries hold too many ordinary words to guess from. */
+  const libraryWords = (all: Doc[]): Map<string, number> => {
+    const counts = new Map<string, number>();
+    for (const { fields } of all) {
+      for (const word of new Set(`${fields.name.words}${fields.tag.words}${fields.language.words}`.split(' '))) counts.set(word, (counts.get(word) ?? 0) + 1);
+    }
+    return counts;
+  };
 
   const run = (query: string): SearchHits => {
     const parsed = parseQuery(query);
     const candidates = (docs ??= nodes.map(buildDoc)).filter(
       ({ repo }) => matchesOperators(parsed, repo) && !(parsed.excludes.length && parsed.excludes.some((x) => buildRepoSearchText(repo).includes(x))),
     );
-    const terms = queryTerms(query);
+    let terms = queryTerms(query);
     if (!terms.length) return new Map(candidates.map(({ repo }) => [repo.id, { score: 0, reasons: [], marks: [] }]));
 
-    const table = docs.map((doc) => terms.map((term) => scoreTerm(doc, term)));
+    const corrections: Correction[] = [];
+    let table = docs.map((doc) => terms.map((term) => scoreTerm(doc, term)));
+    const fixed = terms.map((term, i) => {
+      if (table.some((row) => row[i])) return term;
+      const to = closestWord(term.text, (vocabulary ??= libraryWords(docs!)));
+      if (!to) return term;
+      corrections.push({ from: term.text, to });
+      return { ...term, text: to, variants: (LEXICON.get(to) ?? []).filter((v) => v !== to) };
+    });
+    if (corrections.length) {
+      terms = fixed;
+      table = docs.map((doc) => terms.map((term) => scoreTerm(doc, term)));
+    }
     const weights = terms.map((term, i) => {
       const found = table.reduce((n, row) => n + (row[i] ? 1 : 0), 0);
       // A word nobody uses says little about what is here, so it weighs as much as a fairly common one.
@@ -226,7 +289,7 @@ export const createRepoSearch = (nodes: readonly GraphNode[]): ((query: string) 
     });
     const total = weights.reduce((a, b) => a + b, 0);
     const allowed = new Set(candidates);
-    const typed = fold(parsed.terms.join(' '));
+    const typed = corrections.reduce((text, { from, to }) => text.replace(from, to), fold(parsed.terms.join(' ')));
     const scored = docs.flatMap((doc, row) => {
       if (!allowed.has(doc)) return [];
       let evidence = 0;
@@ -245,7 +308,7 @@ export const createRepoSearch = (nodes: readonly GraphNode[]): ((query: string) 
     });
     const full = scored.filter((s) => s.coverage > 0.99).length;
     const bar = full >= ENOUGH_FULL ? STRICT_COVERAGE : scored.some((s) => s.coverage >= MIN_COVERAGE) ? MIN_COVERAGE : 0;
-    return new Map(
+    const hits = new Map(
       scored
         .filter((s) => s.coverage >= bar)
         .sort((a, b) => b.score - a.score || b.doc.repo.stargazers_count - a.doc.repo.stargazers_count)
@@ -262,6 +325,7 @@ export const createRepoSearch = (nodes: readonly GraphNode[]): ((query: string) 
           return [doc.repo.id, { score, reasons: [...reasons.values()], marks: [...marks] }];
         }),
     );
+    return corrections.length && hits.size ? Object.assign(hits, { corrections }) : hits;
   };
 
   return (query) => {

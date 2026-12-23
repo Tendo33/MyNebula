@@ -7,7 +7,7 @@ import { site } from '../site';
 import { store } from '../store';
 import type { GraphNode } from '../types';
 import { loadErrorDetail } from '../loadError';
-import type { SearchHit } from '../searchIndex';
+import type { SearchHit, SearchHits } from '../searchIndex';
 export { formatInlineCode, highlightMatch, repoNameMarkup, stripInlineCode } from '../format';
 
 export const loadingState = (): Raw =>
@@ -40,6 +40,12 @@ export const searchReasons = (hit: SearchHit | undefined, limit = 3): Raw => {
   const comma = getLang() === 'zh' ? '、' : ', ';
   return html`<span class="search-reasons">${t('search.matched')} ${[...byField].map(([field, texts], i) => html`${i ? ' · ' : ''}<span class="dim">${t(`search.in_${field}`)}</span> ${texts.join(comma)}`)}</span>`;
 };
+
+/** Says out loud that a misspelled word was read as another one. */
+export const correctionNote = (hits: SearchHits): string =>
+  hits.corrections?.length
+    ? t('search.corrected', { from: hits.corrections.map((c) => c.from).join(' '), to: hits.corrections.map((c) => c.to).join(' ') })
+    : '';
 
 export const formatDate = (value: string | null | undefined): string => {
   if (!value) return '—';

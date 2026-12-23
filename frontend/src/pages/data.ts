@@ -8,7 +8,7 @@ import { renderSelect, setSelectValue } from '../select';
 import { site } from '../site';
 import { store } from '../store';
 import { UNCATEGORIZED_LIST_ID, type ClusterInfo, type GraphNode } from '../types';
-import { arrowListNav, avatarMarkup, compactCount, copyWithFeedback, errorState, exportMenu, exportRepos, formatDate, highlightMatch, loadingState, preserveFocus, readExportMenu, reducedMotion, repoNameMarkup, searchReasons, stripInlineCode } from './common';
+import { arrowListNav, avatarMarkup, compactCount, copyWithFeedback, correctionNote, errorState, exportMenu, exportRepos, formatDate, highlightMatch, loadingState, preserveFocus, readExportMenu, reducedMotion, repoNameMarkup, searchReasons, stripInlineCode } from './common';
 import {
   DATA_PAGE_SIZES,
   filterRepos,
@@ -266,6 +266,7 @@ export const mountData = (root: HTMLElement): (() => void) => {
       const clearBtn = root.querySelector<HTMLElement>('[data-act="clear-search"]');
       if (clearBtn) clearBtn.hidden = !q.query;
 
+      const corrected = correctionNote(store.search(q.query));
       const totalStars = filtered.reduce((s, r) => s + r.stargazers_count, 0);
       const starsStr = totalStars >= 1_000_000 ? `${(totalStars / 1_000_000).toFixed(1).replace(/\.0$/, '')}M` : compactCount(totalStars);
       el('[data-region="count"]').innerHTML = html`${all.length ? html`<span>${t('data.shown_of_total', { shown: filtered.length, total: all.length })}</span>` : ''}
@@ -317,6 +318,7 @@ export const mountData = (root: HTMLElement): (() => void) => {
 
         const sortedClusters = clusters.map((c) => ({ c, count: clusterCounts.get(c.id) ?? 0 })).filter((x) => x.count > 0 || q.clusters.has(x.c.id)).sort((a, b) => b.count - a.count || a.c.name.localeCompare(b.c.name));
         el('[data-region="chips"]').innerHTML = html`
+          ${corrected ? html`<p class="data-corrected small muted" role="status">${corrected}</p>` : ''}
           ${q.month ? html`<span class="chip chip-on">${icon('calendar')}${q.month}<button class="chip-x" data-act="clear-month" aria-label="${t('common.clear_filter')}">${icon('x')}</button></span>` : ''}
           ${q.topic ? html`<span class="chip chip-on" title="${q.topic}">${icon('tag')}${q.topic}<button class="chip-x" data-act="clear-topic" aria-label="${t('common.clear_filter')}">${icon('x')}</button></span>` : ''}
           ${[...q.lists].sort().map((id) => {

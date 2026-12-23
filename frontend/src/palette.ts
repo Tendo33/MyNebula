@@ -1,7 +1,7 @@
 import { avatarUrl, html, onAction, qs, type Raw } from './html';
 import { getLang, setLang, t } from './i18n';
 import { icon } from './icons';
-import { avatarMarkup, exportRepos, highlightMatch, reducedMotion, repoNameMarkup, searchReasons, type ExportFormat } from './pages/common';
+import { avatarMarkup, correctionNote, exportRepos, highlightMatch, reducedMotion, repoNameMarkup, searchReasons, type ExportFormat } from './pages/common';
 import { sortRepos } from './pages/dataQuery';
 import { currentRoute, navigate } from './router';
 import {
@@ -285,11 +285,13 @@ export const initPalette = (): void => {
     body.setAttribute('role', results.length ? 'listbox' : 'presentation');
     const clearBtn = host.querySelector<HTMLElement>('[data-act="clear-query"]');
     if (clearBtn) clearBtn.hidden = !query;
-    const matches = query.trim() && !query.trim().startsWith('>') ? store.search(normalizeSearchQuery(query)).size : 0;
+    const hits = query.trim() && !query.trim().startsWith('>') ? store.search(normalizeSearchQuery(query)) : null;
+    const matches = hits?.size ?? 0;
+    const corrected = hits ? correctionNote(hits) : '';
     // With repositories matched, the row above the list already gives the full count.
     footer.textContent = results.length && !matches ? t('search.results_count', { count: results.length }) : '';
     qs(host, '[data-region="all"]').innerHTML = matches
-      ? html`<button type="button" class="palette-all-btn" data-act="show-all">${icon(onDataPage() ? 'table' : 'network')}<span>${t(onDataPage() ? 'search.show_all_data' : 'search.show_all_graph', { count: matches })}</span><kbd class="hide-sm">⇧↵</kbd></button>`.value
+      ? html`${corrected ? html`<p class="palette-corrected small muted" role="status">${corrected}</p>` : ''}<button type="button" class="palette-all-btn" data-act="show-all">${icon(onDataPage() ? 'table' : 'network')}<span>${t(onDataPage() ? 'search.show_all_data' : 'search.show_all_graph', { count: matches })}</span><kbd class="hide-sm">⇧↵</kbd></button>`.value
       : '';
 
     if (!query.trim()) {
