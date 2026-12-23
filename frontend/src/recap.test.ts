@@ -38,7 +38,13 @@ describe('recap', () => {
   });
 
   it('does not call it a shift when the leading topic stayed', () => {
-    expect(buildRecap(nodes, '2025', near, NOW).focus).toEqual({ now: 1, was: null });
+    expect(buildRecap(nodes, '2025', near, NOW).focus).toEqual({ now: 1, was: 1 });
+  });
+
+  it('compares with the last year that has stars, not with an empty one', () => {
+    const gap = nodes.filter((n) => !n.starred_at?.startsWith('2025'));
+    expect(buildRecap(gap, '2026', near, NOW).focus).toEqual({ now: 2, was: 1 });
+    expect(buildRecap(gap, '2024', near, NOW).focus).toEqual({ now: 1, was: null });
   });
 
   it('sums everything by year and names the leading topic of each', () => {

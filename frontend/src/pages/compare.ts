@@ -51,7 +51,7 @@ export const mountCompare = (root: HTMLElement): (() => void) => {
     const { shared, own } = splitTags(repos, normalizeTag);
     const mostStars = leader(repos.map((r) => r.stargazers_count));
     const newest = leader(repos.map((r) => r.last_commit_time?.slice(0, 10)));
-    return html`<div class="compare-scroll"><table class="compare" style="--repos:${repos.length}">
+    return html`<div class="compare-scroll"><table class="compare">
       <thead><tr>
         <td></td>
         ${repos.map((r) => html`<th scope="col">
@@ -88,7 +88,7 @@ export const mountCompare = (root: HTMLElement): (() => void) => {
     if (store.error) return void (root.innerHTML = errorState(store.error).value);
     ids = readCompareIds(currentRoute().params, store.nodeById);
     const repos = ids.flatMap((id) => store.nodeById.get(id) ?? []);
-    root.innerHTML = html`<div class="compare-page"><div class="compare-inner">
+    root.innerHTML = html`<div class="compare-page"><div class="compare-inner" style="--repos:${repos.length}">
       <div class="compare-head">
         <h1 class="page-title">${t('compare.title')}</h1>
         ${repos.length ? html`<button type="button" class="btn btn-outline" data-act="copy-link">${icon('link')}${t('common.copy_link')}</button>` : ''}

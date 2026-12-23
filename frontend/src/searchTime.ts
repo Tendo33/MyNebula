@@ -34,9 +34,9 @@ interface Range {
   to?: string;
 }
 
-const ZH_NUMBERS: Record<string, number> = { 一: 1, 两: 2, 二: 2, 三: 3, 四: 4, 五: 5, 六: 6, 七: 7, 八: 8, 九: 9, 十: 10, 十一: 11, 十二: 12, a: 1, an: 1, one: 1, two: 2, three: 3, six: 6 };
+const ZH_NUMBERS: Record<string, number> = { 一: 1, 两: 2, 二: 2, 三: 3, 四: 4, 五: 5, 六: 6, 七: 7, 八: 8, 九: 9, 十: 10, 十一: 11, 十二: 12, 几: 3, a: 1, an: 1, one: 1, two: 2, few: 3, three: 3, four: 4, five: 5, six: 6 };
 const EN_MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
-const NUM = '(\\d{1,3}|十[一二]?|[一二两三四五六七八九]|a|an|one|two|three|six)';
+const NUM = '(\\d{1,3}|十[一二]?|[一二两三四五六七八九几]|a|an|one|two|few|three|four|five|six)';
 const EN_MONTH = '(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)';
 const YEAR = '(20\\d{2})';
 const ago = (now: number, n: number, unit: string): string => {
@@ -52,6 +52,12 @@ const unitOf = (raw: string): string => raw.replace(/^个/, '');
 const NOT_MONTH = '(?!(?:\\d+|[一二三四五六七八九十]+)\\s*月)';
 /** "24年" found inside "2024年", or "6月" after "去年". Checked by hand: Safari before 16.4 cannot parse a lookbehind. */
 const insideYear = (m: RegExpMatchArray): boolean => /[\d年]/.test(m.input![m.index! - 1] ?? '');
+
+/** "stale" in "actions/stale", or "2024-10" in "sonnet-2024-10": part of a name, not a time. */
+const insideName = (m: RegExpMatchArray): boolean => {
+  const [before, after] = [m.input!.slice(0, m.index), m.input!.slice(m.index! + m[0].length)];
+  return (/^\w/.test(m[0]) && /[-/_.@#+]$/.test(before)) || (/\w$/.test(m[0]) && /^(?:[-/_@#+]|\.\w)/.test(after));
+};
 
 /** Nothing was pushed for a while: "半年没更新", "停更", "unmaintained". */
 const STALE: [RegExp, (m: RegExpMatchArray, now: number) => Range | null][] = [
@@ -77,7 +83,11 @@ const WHEN: [RegExp, (m: RegExpMatchArray, now: number, y: number, mo: number) =
   [new RegExp(`\\b(?:over |more than )?${NUM} ${UNIT} ago\\b`), (m, now) => ({ to: ago(now, amount(m[1]), m[2]) })],
   [/\bpast (year|month|week)\b/, (m, now) => ({ from: ago(now, 1, m[1]) })],
   [new RegExp(`${YEAR}\\s*年\\s*(1[0-2]|0?[1-9])\\s*月份?`), (m) => month(+m[1], +m[2])],
-  [new RegExp(`${YEAR}\\s*年`), (m) => year(+m[1])],
+  [new RegExp(`(?:${YEAR}\\s*年|(前年|去年|今年))的?\\s*([上下])半年`), (m, _, y) => {
+    const at = m[1] ? +m[1] : y - ['今年', '去年', '前年'].indexOf(m[2]);
+    return m[3] === '上' ? { from: `${at}-01-01`, to: `${at}-06-30` } : { from: `${at}-07-01`, to: `${at}-12-31` };
+  }],
+  [new RegExp(`${YEAR}\\s*年度?`), (m) => year(+m[1])],
   [/(前年|去年|今年)(?:的)?\s*(?:(1[0-2]|0?[1-9])\s*月份?)?/, (m, _, y) => {
     const at = y - ['今年', '去年', '前年'].indexOf(m[1]);
     return m[2] ? month(at, +m[2]) : year(at);
@@ -106,7 +116,7 @@ const WHEN: [RegExp, (m: RegExpMatchArray, now: number, y: number, mo: number) =
   [/\btoday\b/, (m, now) => (/\b(?:starred|saved|added|updated)\b/.test(m.input!) ? { from: iso(now), to: iso(now) } : null)],
   // A bare month is the latest one that has begun.
   [/(1[0-2]|0?[1-9])\s*月份?(?![\d天])/, (m, _, y, mo) => (insideYear(m) ? null : month(+m[1] > mo ? y - 1 : y, +m[1]))],
-  [/最近|近期|\brecent(?:ly)?\b|\blately\b/, (_, now) => ({ from: monthsBefore(now, RECENT_MONTHS) })],
+  [/最近(?!邻|公共|点(?!星))|近期|\brecent(?:ly)?\b|\blately\b/, (_, now) => ({ from: monthsBefore(now, RECENT_MONTHS) })],
 ];
 
 /** Monday to Sunday, `back` weeks ago. */
@@ -123,7 +133,7 @@ const SIDE_EN = /\b(before|until|after|since) $/;
 const UNTOUCHED = /^\s*(?:以来|以后|之后|起|后)?(?:就|都|一直)?(?:没有?|未)(?:再)?(?:更新|维护|提交)(?:过)?/;
 const UNTOUCHED_EN = /\b(?:not updated|no commits|no updates) $/;
 const shift = (day: string, by: number) => iso(Date.parse(day) + by * DAY);
-const sided = (text: string, m: RegExpMatchArray, range: Range): { range: Range; start: number; end: number; updated?: boolean } => {
+const sided = (text: string, m: { 0: string; index?: number }, range: Range): { range: Range; start: number; end: number; updated?: boolean } => {
   const [start, end] = [m.index!, m.index! + m[0].length];
   if (range.from) {
     const untouched = text.slice(end).match(UNTOUCHED);
@@ -142,31 +152,80 @@ const sided = (text: string, m: RegExpMatchArray, range: Range): { range: Range;
   return { range, start, end };
 };
 
-const UPDATED = /(?:有|还在)?(?:更新|维护|提交)过?的?|\b(?:updated|maintained|active)\b/;
-const STARRED = /(?:我)?(?:新)?(?:收藏|加星|标星|星标|点星|关注|star(?![a-z]))\s*(?:过|了)?的?|\b(?:i )?(?:starred|saved|added|bookmarked|star)\b/;
+const UPDATED = /(?:有|还在)?(?:更新|维护|提交)过?的?|\b(?:updated|maintained)\b|\bactive(?=\s{2}|\s*$)/;
+const STARRED = /(?:我)?(?:新)?(?:收藏|加星|标星|星标|点星|关注)\s*(?:过|了)?的?|(?:我)?star\s*(?:过的?|了的?|的)|\b(?:i )?(?:starred|saved|added|bookmarked)\b/;
+
+const BARE_MONTH = /^(1[0-2]|0?[1-9])\s*月份?(?:\s*(3[01]|[12]\d|0?[1-9])\s*[日号])?/;
+type Read = (m: RegExpMatchArray, range: (typeof WHEN)[number][1]) => Range | null;
+interface Span {
+  range: Range;
+  start: number;
+  end: number;
+}
+const spanAcross = (text: string, link: RegExpMatchArray, at: Read): Span | null => {
+  const [left, right] = [text.slice(0, link.index), text.slice(link.index! + link[0].length)];
+  for (const [pattern, range] of WHEN) {
+    const m = left.match(pattern);
+    const from = m && m.index! + m[0].length === left.length ? at(m, range) : null;
+    if (!m || !from?.from || !from.to) continue;
+    const until = (to: string | undefined, length: number) => (to && to >= from.from! ? { range: { from: from.from, to }, start: m.index!, end: text.length - right.length + length } : null);
+    const bare = right.match(BARE_MONTH);
+    if (bare) {
+      // "去年11月到2月" ends in the first February after it began.
+      const [y, mo] = from.from.split('-').map(Number);
+      const ends = +bare[1] < mo ? y + 1 : y;
+      return until((bare[2] ? day(ends, +bare[1], +bare[2]) : month(ends, +bare[1]))?.to, bare[0].length);
+    }
+    for (const [other, otherRange] of WHEN) {
+      const n = right.match(other);
+      const span = n?.index === 0 && until(at(n, otherRange)?.to, n[0].length);
+      if (span) return span;
+    }
+  }
+  return null;
+};
+/** "1月到3月", "去年到今年": one window from the first to the second, or null when no two times are joined. */
+const readSpan = (text: string, at: Read): Span | null => {
+  for (const link of text.matchAll(/\s*(?:到|至|~|—| to | through )\s*/g)) {
+    const span = spanAcross(text, link, at);
+    if (span) return span;
+  }
+  return null;
+};
+/** What leads into a time and means nothing without it: "从去年", "好几个月", "a few months". */
+const LEAD = /(?:自从|从|(?:^|\s)自|大概|大约|\b(?:a|from))\s*$/;
+/** The text before a time that starts at `at`. "好" goes only with "几": in "偏好 去年" it is half a word. */
+const before = (text: string, at: number): string => text.slice(0, at).replace(text[at] === '几' ? /好$/ : LEAD, ' ');
+/** "去年 star agent": after a Chinese time it is the verb; "star history" is a name. */
+const STAR_AFTER = /^\s*star(?![\w-])\s*(?:过|了)?的?/;
 
 /** Take the first time expression out of `text`. `now` is local time; both sides of a window are whole days. */
 export const readTime = (text: string, now = Date.now()): { window: TimeWindow; rest: string } | null => {
   // Shift to local time once, so every UTC getter below reads the visitor's calendar.
   const local = now - new Date(now).getTimezoneOffset() * 60_000;
-  const cut = (source: string, m: RegExpMatchArray) => `${source.slice(0, m.index)} ${source.slice(m.index! + m[0].length)}`;
+  const cut = (source: string, m: RegExpMatchArray) => `${before(source, m.index!)} ${source.slice(m.index! + m[0].length)}`;
   const tidy = (rest: string) => rest.replace(/(^|\s)的/g, ' ').replace(/\s+/g, ' ').trim();
 
   for (const [pattern, range] of STALE) {
     const m = text.match(pattern);
-    const found = m && range(m, local);
+    const found = m && !insideName(m) && range(m, local);
     if (found) return { window: { field: 'updated', ...found }, rest: tidy(cut(text, m).replace(STARRED, ' ')) };
   }
   const d = new Date(local);
-  for (const [pattern, range] of WHEN) {
-    const m = text.match(pattern);
-    const found = m && range(m, local, d.getUTCFullYear(), d.getUTCMonth() + 1);
-    if (!found) continue;
-    const { range: meant, start, end, updated } = sided(text, m, found);
-    const rest = `${text.slice(0, start)} ${text.slice(end)}`;
+  const at: Read = (m, range) => (insideName(m) ? null : range(m, local, d.getUTCFullYear(), d.getUTCMonth() + 1));
+  const finish = ({ range: meant, start, end, updated }: ReturnType<typeof sided>) => {
+    const tail = text.slice(end);
+    const rest = `${before(text, start)} ${/[^\x00-\x7f]\s*$/.test(text.slice(0, end)) ? tail.replace(STAR_AFTER, ' ') : tail}`;
     const verb = rest.match(STARRED) ?? rest.match(UPDATED);
     const field: TimeField = updated ? 'updated' : verb && !STARRED.test(rest) ? 'updated' : 'starred';
     return { window: { field, ...meant }, rest: tidy(verb ? cut(rest, verb) : rest) };
+  };
+  const span = readSpan(text, at);
+  if (span) return finish(sided(text, { 0: text.slice(span.start, span.end), index: span.start }, span.range));
+  for (const [pattern, range] of WHEN) {
+    const m = text.match(pattern);
+    const found = m && at(m, range);
+    if (found) return finish(sided(text, m, found));
   }
   return null;
 };

@@ -29,7 +29,7 @@ export interface Recap {
   before: GraphNode[];
   columns: Column[];
   topics: TopicRow[];
-  /** The leading topic of the period, and of the one before it when that differs. */
+  /** The leading topic of the period, and of the last year before it that has one. */
   focus: { now: number; was: number | null } | null;
   /** The leading topic of every year with stars, oldest first. */
   path: { year: string; clusterId: number }[];
@@ -104,10 +104,14 @@ export const buildRecap = (nodes: readonly GraphNode[], period: Period, neighbor
     row.counts[columnOf(n)] += 1;
   }
 
-  // For everything, "now" is the latest year; for a year, the one before it.
+  const path = years.flatMap((year) => {
+    const clusterId = topTopic(inYear(year));
+    return clusterId == null ? [] : [{ year, clusterId }];
+  });
+  // For everything, "now" is the latest year. A year without stars in between is skipped.
   const latest = period === 'all' ? years[years.length - 1] : period;
   const nowTopic = latest ? topTopic(inYear(latest)) : null;
-  const wasTopic = latest ? topTopic(period === 'all' ? starred.filter((n) => n.starred_at!.slice(0, 4) < latest) : inYear(String(Number(latest) - 1))) : null;
+  const wasTopic = path.filter(({ year }) => year < (latest ?? '')).pop()?.clusterId ?? null;
 
   const seen = new Set(before.flatMap((n) => (n.cluster_id == null ? [] : [n.cluster_id])));
   const opened: Recap['opened'] = [];
@@ -124,11 +128,8 @@ export const buildRecap = (nodes: readonly GraphNode[], period: Period, neighbor
     before,
     columns,
     topics: [...rows.values()].sort((a, b) => b.total - a.total || a.clusterId - b.clusterId),
-    focus: nowTopic == null ? null : { now: nowTopic, was: wasTopic === nowTopic ? null : wasTopic },
-    path: years.flatMap((year) => {
-      const clusterId = topTopic(inYear(year));
-      return clusterId == null ? [] : [{ year, clusterId }];
-    }),
+    focus: nowTopic == null ? null : { now: nowTopic, was: wasTopic },
+    path,
     busiest: most ? { months: [...months].filter(([, count]) => count === most).map(([month]) => month), count: most } : null,
     opened,
     rediscover: findRediscoveries(starred, repos, neighbors, now),

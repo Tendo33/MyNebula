@@ -1131,7 +1131,8 @@ export class GraphCanvas {
         const w = Math.max(this.textWidth(font, text), sub ? this.textWidth(META_FONT, sub) : 0);
         const box = placeTheme(grid, island, w, Math.round(size * 1.25) + (sub ? 16 : 0), others, within);
         // Half a name says less than none.
-        if (!box || (within && (box.x0 < -this.transform.x || box.x1 > this.width - this.transform.x))) continue;
+        const { x, y } = this.transform;
+        if (!box || (within && (box.x0 < -x || box.x1 > this.width - x || box.y0 < -y || box.y1 > this.height - y))) continue;
         grid.add({ x0: box.x0 - 6, y0: box.y0 - 4, x1: box.x1 + 6, y1: box.y1 + 4 });
         this.themes.push({ id, head: text, sub, size, color: cluster.color, box });
         break;

@@ -69,13 +69,48 @@ describe('time in a query', () => {
     ['2025年6月15日', 'starred|2025-06-15|2025-06-15|'],
     ['past year', 'starred|2025-12-23||'],
     ['starred today', 'starred|2026-12-23|2026-12-23|'],
+    ['最近几个月收藏的', 'starred|2026-09-23||'],
+    ['last few months', 'starred|2026-09-23||'],
+    ['2025年度总结', 'starred|2025-01-01|2025-12-31|总结'],
+    ['去年下半年', 'starred|2025-07-01|2025-12-31|'],
+    ['2025年上半年的 rag', 'starred|2025-01-01|2025-06-30|rag'],
+    ['1月到3月收藏的', 'starred|2026-01-01|2026-03-31|'],
+    ['去年11月到2月', 'starred|2025-11-01|2026-02-28|'],
+    ['去年到今年收藏的 agent', 'starred|2025-01-01|2026-12-31|agent'],
+    ['2024年6月到2025年3月', 'starred|2024-06-01|2025-03-31|'],
+    ['从去年到今年收藏的', 'starred|2025-01-01|2026-12-31|'],
+    ['从2024年以来的 rag', 'starred|2024-01-01||rag'],
+    ['好几个月没更新的', 'updated||2026-09-23|'],
+    ['a few months ago', 'starred||2026-09-23|'],
+    ['去年到今年没更新', 'updated||2024-12-31|'],
+    ['端到端 去年到今年', 'starred|2025-01-01|2026-12-31|端到端'],
+    ['text to speech 2025年1月到6月', 'starred|2025-01-01|2025-06-30|text to speech'],
+    ['2025年6月1日到6月15日', 'starred|2025-06-01|2025-06-15|'],
+    ['去年 star', 'starred|2025-01-01|2025-12-31|'],
+    ['去年 star agent', 'starred|2025-01-01|2025-12-31|agent'],
+    ['去年star过的', 'starred|2025-01-01|2025-12-31|'],
+    ['我去年 star 了 agent', 'starred|2025-01-01|2025-12-31|我 agent'],
+    ['用户偏好 去年', 'starred|2025-01-01|2025-12-31|用户偏好'],
+    ['出自去年', 'starred|2025-01-01|2025-12-31|出自'],
+    ['自2024年以来', 'starred|2024-01-01||'],
+    ['active directory last year', 'starred|2025-01-01|2025-12-31|active directory'],
+    ['star history last year', 'starred|2025-01-01|2025-12-31|star history'],
+    ['active last year', 'updated|2025-01-01|2025-12-31|'],
+    ['actions/stale last year', 'starred|2025-01-01|2025-12-31|actions/stale'],
     ['2024年前端', 'starred|2024-01-01|2024-12-31|前端'],
   ])('reads "%s"', (query, expected) => {
     expect(read(query)).toBe(expected);
   });
 
-  it.each(['pdf 转 markdown', 'llama 2024', 'agent memory', 'gpt-4', '12 factor agents', 'may the force', '更新日志', 'activepieces', 'calendar', '2048', 'today', '5月天', 'this week in rust'])('leaves "%s" alone', (query) => {
+  it.each(['pdf 转 markdown', 'llama 2024', 'agent memory', 'gpt-4', '12 factor agents', 'may the force', '更新日志', 'activepieces', 'calendar', '2048', 'today', '5月天', 'this week in rust', '最近邻', '最近邻搜索', 'stale-while-revalidate', 'actions/stale', 'claude-3-5-sonnet-2024-10', 'gpt-4o-2024-08-06'])('leaves "%s" alone', (query) => {
     expect(readTime(query, NOW)).toBeNull();
+  });
+
+  it('reads no time in an excluded word or in the value of an operator', () => {
+    expect(parseQuery('agent -stale')).toMatchObject({ times: [], terms: ['agent'], excludes: ['stale'] });
+    expect(parseQuery('-去年')).toMatchObject({ times: [], excludes: ['去年'] });
+    expect(parseQuery('rag tag:stale')).toMatchObject({ times: [], terms: ['rag'], tags: ['stale'] });
+    expect(parseQuery('stars: > 100 last year -rag lang:go')).toMatchObject({ minStars: 100, terms: [], excludes: ['rag'], langs: ['go'], times: [{ field: 'starred' }] });
   });
 
   it('counts back from a long month to a short one', () => {

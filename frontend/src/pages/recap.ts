@@ -49,7 +49,7 @@ export const mountRecap = (root: HTMLElement): (() => void) => {
     const lead = t('recap.starred', { count: r.repos.length });
     if (!r.focus) return html`${lead}`;
     const { now, was } = r.focus;
-    const rest = was != null ? sentence('recap.headline_shift', { was: name(was), now: name(now) }) : sentence(r.before.length ? 'recap.headline_same' : 'recap.headline_first', { now: name(now) });
+    const rest = was != null && was !== now ? sentence('recap.headline_shift', { was: name(was), now: name(now) }) : sentence(was == null ? 'recap.headline_first' : 'recap.headline_same', { now: name(now) });
     return html`${lead}${getLang() === 'zh' ? '，' : '. '}${rest}`;
   };
 
@@ -114,7 +114,7 @@ export const mountRecap = (root: HTMLElement): (() => void) => {
     return html`<section class="recap-section">
       <h2>${t('recap.interests')}</h2>
       <p class="muted small">${t('recap.interests_hint')}</p>
-      <div class="recap-scroll"><table class="recap-matrix ${byYear ? 'is-years' : ''}">
+      <div class="recap-scroll"><table class="recap-matrix ${byYear ? 'is-years' : ''}" style="--columns:${r.columns.length}">
         <thead><tr><td></td>${r.columns.map((c) => html`<th scope="col" class="tabular" title="${c.key}">${head(c.key)}</th>`)}</tr></thead>
         <tbody>${rows.map((row) => {
           const c = clusterOf(row.clusterId);

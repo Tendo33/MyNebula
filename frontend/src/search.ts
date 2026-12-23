@@ -76,11 +76,14 @@ export const parseQuery = (query: string | null | undefined): ParsedQuery => {
   // Normalize spaced stars operators like `stars: > 1000` into `stars:>1000` before tokenizing.
   let compact = normalized.replace(STARS_SPACED, (_, op: string, n: string) => ` stars:${op}${n}`);
   if (!TIME_OPERATOR.test(compact)) {
-    const time = readTime(compact);
+    // Only in the plain words: `-stale` excludes a word, and the value of `tag:stale` is a tag.
+    const tokens = compact.split(/\s+/);
+    const isPlain = (tok: string) => !/^-./.test(tok) && !tok.includes(':');
+    const time = readTime(tokens.filter(isPlain).join(' '));
     if (time) {
       out.times.push(time.window);
       out.hasOperators = true;
-      compact = time.rest;
+      compact = [time.rest, ...tokens.filter((tok) => !isPlain(tok))].join(' ');
     }
   }
   for (const raw of compact.split(/\s+/).filter(Boolean)) {

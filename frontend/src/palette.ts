@@ -450,7 +450,7 @@ export const initPalette = (): void => {
       e.preventDefault();
       close();
     } else if (e.key === 'Tab') {
-      const focusable = [...host.querySelectorAll<HTMLElement>('input, button')].filter((el) => !el.hidden);
+      const focusable = [...host.querySelectorAll<HTMLElement>('input, button, a[href]')].filter((el) => !el.hidden);
       const idx = focusable.indexOf(document.activeElement as HTMLElement);
       if (e.shiftKey && idx <= 0) {
         e.preventDefault();
