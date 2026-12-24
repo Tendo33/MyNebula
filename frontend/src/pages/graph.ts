@@ -4,21 +4,23 @@ import { focusRelatedItem, focusRelatedTab, moveRelatedItem, moveRelatedTab, ope
 import { findStrongestPath, pathEdgeSet, type SemanticPath } from '../graph/path';
 import { currentClusters, monthsFromTimeRange, readGraphLink, sharedViewParams, timeRangeFromMonths, writeGraphLink } from '../graph/route';
 import { attachTimelineBrush, renderTimeline } from '../graph/timeline';
+import { timelineYears } from '../graph/timelineMath';
 import { avatarUrl, html, onAction, qs } from '../html';
 import { t } from '../i18n';
 import { icon } from '../icons';
 import { openPalette, shortcutLabel } from '../palette';
-import { currentRoute, href, mirror, navigate, onRoute, type Route } from '../router';
+import { currentRoute, href, mirror, navigate, onRoute, openedFrom, type Route } from '../router';
 import { renderSelect } from '../select';
 import { site } from '../site';
 import { store } from '../store';
+import type { Filters } from '../filters';
 import { UNCATEGORIZED_LIST_ID } from '../types';
 import {
   arrowListNav,
   avatarMarkup,
   compactCount,
   copyWithFeedback,
-  correctionNote,
+  searchNote,
   downloadFile,
   emptyState,
   errorState,
@@ -32,7 +34,8 @@ import {
 } from './common';
 import { defaultSort, sortRepos } from './dataQuery';
 
-const applyRoute = (route: Route): [number, number] | null => {
+/** `force` applies the filters even when the address asks for the ones already set. */
+const applyRoute = (route: Route, force = false): [number, number] | null => {
   const data = store.data;
   if (!data) return null;
   const link = readGraphLink(route.params);
@@ -45,7 +48,7 @@ const applyRoute = (route: Route): [number, number] | null => {
     data.clusters.some((c) => c.id === validClusters[0] && c.subclusters?.some((s) => s.id === link.subcluster))
       ? link.subcluster
       : null;
-  store.setFilters({
+  const next: Filters = {
     clusters: new Set(validClusters),
     subcluster: validSub,
     bridgesOnly: Boolean(link.bridgesOnly),
@@ -53,30 +56,36 @@ const applyRoute = (route: Route): [number, number] | null => {
     languages: new Set(link.languages.filter((l) => knownLangs.has(l))),
     query: link.query,
     timeRange: timeRangeFromMonths(data.timeline, link.from, link.to),
-  });
-  store.select(link.nodeId != null && store.nodeById.has(link.nodeId) ? link.nodeId : null);
+  };
+  // Setting filters fits the map to them, so going Back between repositories must leave them alone.
+  const nodeId = link.nodeId != null && store.nodeById.has(link.nodeId) ? link.nodeId : null;
+  // Closed first: with a repository still open, the map would not move to what the filters show.
+  if (nodeId == null) store.select(null);
+  if (force || graphHref(null, next) !== graphHref(null)) store.setFilters(next);
+  if (nodeId != null) store.select(nodeId);
   return link.path && store.nodeById.has(link.path[0]) && store.nodeById.has(link.path[1]) ? link.path : null;
 };
 
-const writeRoute = (pathPair: [number, number] | null = null) => {
-  const { filters } = store;
+const graphParams = (nodeId: number | null, filters: Filters = store.filters, path: [number, number] | null = null) => {
   const months = monthsFromTimeRange(store.data?.timeline ?? [], filters.timeRange);
-  mirror(
-    '/',
-    writeGraphLink({
-      nodeId: store.selectedId,
-      clusters: [...filters.clusters],
-      subcluster: filters.subcluster ?? null,
-      bridgesOnly: Boolean(filters.bridgesOnly),
-      lists: [...filters.lists],
-      languages: [...filters.languages],
-      query: filters.query,
-      from: months.from,
-      to: months.to,
-      path: pathPair,
-    }),
-  );
+  return writeGraphLink({
+    nodeId,
+    clusters: [...filters.clusters],
+    subcluster: filters.subcluster ?? null,
+    bridgesOnly: Boolean(filters.bridgesOnly),
+    lists: [...filters.lists],
+    languages: [...filters.languages],
+    query: filters.query,
+    from: months.from,
+    to: months.to,
+    path,
+  });
 };
+const graphHref = (nodeId: number | null, filters?: Filters): string => href('/', graphParams(nodeId, filters));
+
+/** `push` makes the change a step the Back button can undo. */
+const writeRoute = (pathPair: [number, number] | null = null, push = false) =>
+  mirror('/', graphParams(store.selectedId, store.filters, pathPair), push);
 
 const SECTION_CAP: Record<string, number> = { clusters: 12, lists: 6, languages: 6 };
 
@@ -95,6 +104,8 @@ export const mountGraph = (root: HTMLElement): (() => void) => {
   let listKey = '';
   let renderedDetailsId: number | null = null;
   let applyingRoute = false;
+  /** Moving along the list or the timeline replaces the current step instead of adding one. */
+  let stepping = false;
   let pathPickFrom: number | null = null;
   let pathPair: [number, number] | null = null;
   let activePath: SemanticPath | null = null;
@@ -151,7 +162,21 @@ export const mountGraph = (root: HTMLElement): (() => void) => {
     if (!nodes.length) return;
     const idx = store.selectedId == null ? -1 : nodes.findIndex((n) => n.id === store.selectedId);
     const next = idx < 0 ? (delta > 0 ? 0 : nodes.length - 1) : idx + delta;
-    if (next >= 0 && next < nodes.length) store.select(nodes[next].id);
+    if (next < 0 || next >= nodes.length) return;
+    stepping = true;
+    store.select(nodes[next].id);
+    stepping = false;
+  };
+
+  /** Closing onto the view a repository was opened from steps back, so no duplicate entry is left behind. */
+  const leaveRepo = () => {
+    const at = location.hash;
+    // Wait for the rest of the action: a search that also closes the repository writes its own step.
+    queueMicrotask(() => {
+      if (location.hash !== at || store.selectedId != null) return;
+      if (!pathPair && openedFrom() === graphHref(null)) history.back();
+      else writeRoute(pathPair);
+    });
   };
 
   const pickRandomRepo = () => {
@@ -256,7 +281,7 @@ export const mountGraph = (root: HTMLElement): (() => void) => {
     canvas.canvas.setAttribute('aria-label', t('graph.canvas_label'));
     canvas.setData(store.data.nodes, store.data.edges, store.data.clusters, store.data.cluster_edges);
     applyingRoute = true;
-    const routePath = applyRoute(currentRoute());
+    const routePath = applyRoute(currentRoute(), true);
     pathPickFrom = null;
     pathPair = routePath;
     activePath = routePath ? findStrongestPath(store.weightedAdjacency, routePath[0], routePath[1]) : null;
@@ -350,7 +375,7 @@ export const mountGraph = (root: HTMLElement): (() => void) => {
     const clusterMap = new Map(store.data.clusters.map((c) => [c.id, c]));
     const listMap = new Map(store.data.star_lists.map((l) => [l.id, l]));
     const months = monthsFromTimeRange(store.data.timeline, filters.timeRange);
-    const corrected = correctionNote(store.search(filters.query));
+    const corrected = searchNote(store.search(filters.query));
     const activeSubcluster = filters.subcluster
       ? store.data.clusters.flatMap((c) => c.subclusters ?? []).find((s) => s.id === filters.subcluster)
       : null;
@@ -728,7 +753,7 @@ export const mountGraph = (root: HTMLElement): (() => void) => {
         updateCanvas();
         syncChromeBadges();
         if (store.selectedId == null && !activePath) canvas!.fitVisible();
-        if (!applyingRoute) writeRoute(pathPair);
+        if (!applyingRoute) writeRoute(pathPair, !stepping);
       }, focusKey);
     }),
     store.subscribe(['selection'], () => {
@@ -745,7 +770,9 @@ export const mountGraph = (root: HTMLElement): (() => void) => {
       }
       if (fromRelated && store.selectedId != null) focusRelatedItem(root);
       updateCanvas();
-      if (!applyingRoute) writeRoute(pathPair);
+      if (applyingRoute) return;
+      if (store.selectedId == null) leaveRepo();
+      else writeRoute(pathPair, !stepping);
     }),
     store.subscribe(['settings'], () => {
       if (!canvas) return;
@@ -839,7 +866,7 @@ export const mountGraph = (root: HTMLElement): (() => void) => {
         const targetId = Number(btn.dataset.id);
         if (!Number.isFinite(targetId) || store.selectedId == null || targetId === store.selectedId) return;
         applyPathPair([store.selectedId, targetId], true);
-        writeRoute(pathPair);
+        writeRoute(pathPair, true);
       },
       'select-hop': (btn) => {
         const id = Number(btn.dataset.id);
@@ -874,12 +901,23 @@ export const mountGraph = (root: HTMLElement): (() => void) => {
         previewRange = null;
         store.setFilters({ timeRange: null });
       },
+      'timeline-year': (btn) => {
+        const points = store.data?.timeline ?? [];
+        const range = timelineYears(points).find((y) => y.year === btn.dataset.id)?.range;
+        if (!range) return;
+        const current = store.filters.timeRange;
+        const same = current?.[0] === range[0] && current[1] === range[1];
+        const whole = range[0] === 0 && range[1] === points.length - 1;
+        store.setFilters({ timeRange: same || whole ? null : range });
+      },
       'timeline-step': (btn) => {
         const range = store.filters.timeRange;
         const by = Number(btn.dataset.id);
         const last = (store.data?.timeline.length ?? 0) - 1;
         if (!range || range[0] + by < 0 || range[1] + by > last) return;
+        stepping = true;
         store.setFilters({ timeRange: [range[0] + by, range[1] + by] });
+        stepping = false;
       },
       'show-list': () => {
         showList = true;

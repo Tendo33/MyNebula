@@ -4,8 +4,10 @@ import { sharedViewParams } from './graph/route';
 import { html, onAction, qs } from './html';
 import { onLangChange, t } from './i18n';
 import { icon } from './icons';
+import { mountCompare } from './pages/compare';
 import { mountData } from './pages/data';
 import { mountGraph } from './pages/graph';
+import { mountRecap } from './pages/recap';
 import { mountSettings } from './pages/settings';
 import { initPalette, openPalette, shortcutLabel } from './palette';
 import { currentRoute, href, onLocation, onRoute, type Route } from './router';
@@ -16,10 +18,13 @@ import { initTheme } from './theme';
 
 type Mount = (root: HTMLElement, route: Route) => () => void;
 
-const PAGES: { key: string; paths: string[]; label: string; mount: Mount }[] = [
+/** Pages without `tab` are reached from a repository or a link, not from the top bar. */
+const PAGES: { key: string; paths: string[]; label: string; mount: Mount; tab?: false }[] = [
   { key: 'graph', paths: ['/', '/graph'], label: 'nav.graph', mount: mountGraph },
   { key: 'data', paths: ['/data'], label: 'nav.data', mount: mountData },
+  { key: 'recap', paths: ['/recap'], label: 'nav.recap', mount: mountRecap },
   { key: 'settings', paths: ['/settings'], label: 'nav.settings', mount: mountSettings },
+  { key: 'compare', paths: ['/compare'], label: 'compare.title', mount: mountCompare, tab: false },
 ];
 
 const mountNotFound: Mount = (root) => {
@@ -39,7 +44,7 @@ let shellMounted = false;
 const pageFor = (path: string) => PAGES.find((p) => p.paths.includes(path));
 
 const tabHref = (pagePath: string, route: Route): string => {
-  if (pagePath === '/settings') return href('/settings');
+  if (pagePath === '/settings' || pagePath === '/recap') return href(pagePath);
   return href(pagePath, pageFor(route.path)?.paths[0] === pagePath ? route.params : sharedViewParams(route.params));
 };
 
@@ -63,7 +68,7 @@ const renderShell = (active: string | undefined) => {
         <span>${site.name}</span>
       </a>
       <nav class="tabs-nav" aria-label="${t('nav.label')}">
-        ${PAGES.map(
+        ${PAGES.filter((p) => p.tab !== false).map(
           (p) => html`<a href="${tabHref(p.paths[0], route)}" data-path="${p.paths[0]}" data-key="${p.key}" ${p.key === active ? html`aria-current="page"` : ''}>${t(p.label)}</a>`,
         )}
       </nav>

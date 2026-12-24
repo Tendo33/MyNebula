@@ -32,7 +32,8 @@
 ## Highlights
 
 - **Topic Map** — Starred repositories sit as avatars, ringed in their topic's colour, on labelled topic islands. Zoom in for more names, then details. Select one to spread its closest neighbours around it, and close it to return to the same view.
-- **Shareable Filters & Data Table** — Filter by topic, GitHub star list, timeline range, or query syntax such as `stars:>1000`. Switch to a sortable Data table with inline details; every filter and selection persists in the URL hash.
+- **Recap** — Replay how your map grew, star by star. See the leading topic of each year, where interests moved, and old stars worth another look, then save it all as one picture to share.
+- **Shareable Filters & Data Table** — Filter by topic, GitHub star list, timeline range, or query syntax such as `stars:>1000` and `starred:2025`. Switch to a sortable Data table with inline details; every filter and selection persists in the URL hash.
 - **Search & Deep Links** — Press `⌘K` / `Ctrl+K` and describe what you need in English or Chinese; results are ranked and show why they matched. The details panel gives the summary, tags, a clone command, ranked related repos, and GitHub / DeepWiki / zRead links on `G` / `D` / `Z`.
 - **Incremental Zero-Server Pipeline** — Roughly 3,600 lines of TypeScript run directly by Node 24 with zero runtime dependencies. State lives in `data/cache.json.gz` so daily GitHub Actions syncs only enrich new or changed stars.
 - **Graceful Multi-Tier Degradation** — Only `GITHUB_TOKEN` is required. Omit `LLM_API_KEY` to embed descriptions, topics, and READMEs directly; omit `EMBEDDING_API_KEY` too to link and cluster from GitHub metadata alone at zero cost.

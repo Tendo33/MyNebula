@@ -9,6 +9,7 @@ import { buildOverviewLinks, readableInk, upgradeClusterColor, CLUSTER_PALETTE }
 import { filterRepos, nextSort, pageContaining, readLanguages, readLists, readMonth, readPage, readPageSize, readSort, clusterFacetCounts, sortRepos, starMonth, writeLists } from './pages/dataQuery';
 import { formatInlineCode, highlightMatch, repoNameMarkup, reposToCsv, reposToMarkdown, reposToObsidianCanvas, stripInlineCode } from './format';
 import { loadErrorDetail } from './loadError';
+import { barIndexAt, timelineYears } from './graph/timelineMath';
 import { boundarySelectIndex, computeSelectPlacement, matchSelectTypeahead, renderSelect, stepSelectIndex, type SelectOption } from './select';
 import { buildLanguageFacets, buildTagFacets, detailTopicLabels, isOperatorOnlyQuery, normalizeTag, paletteTarget, parseStarsThreshold } from './search';
 import { createRepoSearch, queryTerms } from './searchIndex';
@@ -256,6 +257,24 @@ describe('graph filters', () => {
   it('builds an undirected adjacency index', () => {
     const index = buildAdjacency([[1, 2, 0.5]]);
     expect([...index.get(2)!]).toEqual([1]);
+  });
+});
+
+describe('timeline bar', () => {
+  it('picks the bar under the pointer, whatever the padding and gaps', () => {
+    // 38 bars of 5px with 1px gaps after 8px of padding: the pointer has to land on each one's centre.
+    const bars = Array.from({ length: 38 }, (_, i) => ({ left: 8 + i * 6, right: 13 + i * 6 }));
+    expect(bars.map((b) => barIndexAt(bars, (b.left + b.right) / 2))).toEqual(bars.map((_, i) => i));
+    expect(barIndexAt(bars, -50)).toBe(0);
+    expect(barIndexAt(bars, 9999)).toBe(37);
+  });
+
+  it('groups points by year even when months are missing', () => {
+    expect(timelineYears(['2023-07', '2023-10', '2024-01', '2026-02', '2026-03'].map((date) => ({ date })))).toEqual([
+      { year: '2023', range: [0, 1] },
+      { year: '2024', range: [2, 2] },
+      { year: '2026', range: [3, 4] },
+    ]);
   });
 });
 

@@ -2,6 +2,7 @@ import { avatarUrl, html, type Raw } from '../html';
 import { t } from '../i18n';
 import { icon } from '../icons';
 import { arrowListNav, avatarMarkup, compactCount, formatDate, formatInlineCode, formatRelativeAge, stripInlineCode } from '../pages/common';
+import { compareHref } from '../pages/compare';
 import { href } from '../router';
 import { detailTopicLabels } from '../search';
 import { discoverSemanticNeighborhood } from './path';
@@ -309,6 +310,8 @@ export const renderDetails = (node: GraphNode, state: DetailsState): Raw => {
   const homepage = safeHomepage(node.homepage);
   // The author's own line, next to the generated summary.
   const original = node.ai_summary?.trim() && node.description?.trim() !== summary ? (node.description ?? '').trim() : '';
+  // The two closest are the ones it is most often chosen against.
+  const rivals = (store.weightedAdjacency.get(node.id) ?? []).slice(0, 2).map(({ id }) => id);
   const sameLanguage = node.language ? (store.nodesByLanguage.get(node.language)?.length ?? 0) : 0;
 
   return html`<div class="details" data-repo-id="${node.id}">
@@ -378,7 +381,10 @@ export const renderDetails = (node: GraphNode, state: DetailsState): Raw => {
         ${node.last_commit_time ? html`<div><dt>${t('repoDetails.updated')}</dt><dd class="tabular"><span class="nowrap"><time datetime="${node.last_commit_time}">${formatDate(node.last_commit_time)}</time>${updatedAge ? html` <span class="dim small">(${updatedAge})</span>` : ''}</span></dd></div>` : ''}
       </dl>
       <section class="details-related">
-        <h3>${t('repoDetails.relatedRepos')}</h3>
+        <div class="related-head">
+          <h3>${t('repoDetails.relatedRepos')}</h3>
+          ${rivals.length ? html`<a class="btn btn-outline btn-sm" href="${compareHref([node.id, ...rivals])}" title="${t('compare.with_similar', { count: rivals.length })}">${icon('columns')}${t('compare.action')}</a>` : ''}
+        </div>
         <div class="toggle-group">
           ${toggle('similar', t('repoDetails.similar'))}
           ${toggle('discover', t('repoDetails.discover'))}

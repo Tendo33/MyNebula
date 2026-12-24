@@ -1,5 +1,6 @@
 /** One ranked search for the graph, the Data page, and the palette. */
 import { buildRepoSearchText, matchesOperators, parseQuery } from './search';
+import type { TimeWindow } from './searchTime';
 import { LEXICON, STOP_WORDS, WEAK_WORDS } from './searchLexicon';
 import type { GraphNode } from './types';
 
@@ -22,6 +23,8 @@ export interface Correction {
 export type SearchHits = ReadonlyMap<number, SearchHit> & {
   /** Misspelled words that were read as the closest word in the library. */
   readonly corrections?: readonly Correction[];
+  /** How the time in the query was read. */
+  readonly times?: readonly TimeWindow[];
 };
 
 interface Term {
@@ -265,8 +268,10 @@ export const createRepoSearch = (nodes: readonly GraphNode[]): ((query: string) 
     const candidates = (docs ??= nodes.map(buildDoc)).filter(
       ({ repo }) => matchesOperators(parsed, repo) && !(parsed.excludes.length && parsed.excludes.some((x) => buildRepoSearchText(repo).includes(x))),
     );
+    const annotate = (hits: Map<number, SearchHit>, corrections: Correction[] = []): SearchHits =>
+      Object.assign(hits, corrections.length && hits.size ? { corrections } : {}, parsed.times.length ? { times: parsed.times } : {});
     let terms = queryTerms(query);
-    if (!terms.length) return new Map(candidates.map(({ repo }) => [repo.id, { score: 0, reasons: [], marks: [] }]));
+    if (!terms.length) return annotate(new Map(candidates.map(({ repo }) => [repo.id, { score: 0, reasons: [], marks: [] }])));
 
     const corrections: Correction[] = [];
     let table = docs.map((doc) => terms.map((term) => scoreTerm(doc, term)));
@@ -325,7 +330,7 @@ export const createRepoSearch = (nodes: readonly GraphNode[]): ((query: string) 
           return [doc.repo.id, { score, reasons: [...reasons.values()], marks: [...marks] }];
         }),
     );
-    return corrections.length && hits.size ? Object.assign(hits, { corrections }) : hits;
+    return annotate(hits, corrections);
   };
 
   return (query) => {

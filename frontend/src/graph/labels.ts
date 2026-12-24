@@ -96,7 +96,9 @@ export const placeTheme = (grid: BoxGrid, island: Box, w: number, h: number, oth
   const around = (lifts: number[], shifts: number[]): [number, number][] =>
     lifts.flatMap((lift) =>
       shifts.flatMap((shift): [number, number][] => {
-        const x = cx + shift * width - w / 2;
+        const centred = cx + shift * width - w / 2;
+        // An island by the edge of a phone still has room above and below it, just not centred.
+        const x = within ? Math.max(within.x0, Math.min(within.x1 - w, centred)) : centred;
         return [[x, island.y0 - gap - h - lift], [x, island.y1 + gap + lift]];
       }),
     );

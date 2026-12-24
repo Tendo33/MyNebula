@@ -144,6 +144,8 @@ export class GraphCanvas {
   private labelled: ReadonlySet<MapNode> = new Set();
   /** What the current placement was made for; empty = place again on the next frame. */
   private labelKey = '';
+  /** Where the map was last centred: names kept inside the stage depend on it. */
+  private fitAt = '';
   private placedAt = 0;
   private textWidths = new Map<string, number>();
   private summaryLines = new Map<number, string[]>();
@@ -155,6 +157,8 @@ export class GraphCanvas {
   private externalNodeId: number | null = null;
   private externalClusterId: number | null = null;
   private hoverLinks: ReadonlySet<number> = EMPTY;
+  /** Not on the map yet, while its growth is replayed. */
+  private hidden: ReadonlySet<number> = EMPTY;
 
   private images = new Map<string, HTMLImageElement | 'loading' | 'error'>();
   private sprites = new Map<string, HTMLCanvasElement>();
@@ -424,6 +428,16 @@ export class GraphCanvas {
     if (visibleChanged) this.beforeSelection = null;
     if (selectionChanged || pathChanged || (visibleChanged && view.selectedId != null)) this.arrange(prev.selectedId == null);
     this.labelKey = '';
+    this.requestDraw();
+  }
+
+  /**
+   * Take repositories off the map without moving anything else: names stay where they belong once everything is
+   * shown, so a replay does not make them jump. `instant` skips the fade.
+   */
+  hide(ids: ReadonlySet<number>, instant = false): void {
+    this.hidden = ids;
+    if (instant) for (const n of this.nodes) n.fade = this.emphasis(n);
     this.requestDraw();
   }
 
@@ -843,13 +857,14 @@ export class GraphCanvas {
     }
     front.forEach((n) => this.drawNode(n));
     this.drawThemes();
-    for (const n of this.nodes) if (n.label && n.labelAlpha > 0.02) this.drawLabel(n);
+    for (const n of this.nodes) if (n.label && n.labelAlpha > 0.02 && !this.hidden.has(n.id)) this.drawLabel(n);
     if (this.camera || this.travel || fading || labelsFading || placing) this.requestDraw();
   }
 
   private emphasis(n: MapNode): number {
     const { selectedId, visible, pathNodes } = this.view;
     const hover = this.hoverId ?? this.externalNodeId;
+    if (this.hidden.has(n.id)) return 0;
     if (pathNodes?.size) return pathNodes.has(n.id) || n.id === hover || n.id === selectedId ? 1 : 0.12;
     if (n.id === selectedId || n.id === hover) return 1;
     if (!visible.has(n.id)) return 0.1;
@@ -1013,7 +1028,8 @@ export class GraphCanvas {
     // Close up most of the map is off screen; only the part around the stage needs labels, redone as it moves.
     const near = k >= NAMES_FROM * 1.5;
     const [cellX, cellY] = near ? [Math.round((x / this.width) * 2), Math.round((y / this.height) * 2)] : [0, 0];
-    const key = `${k.toFixed(3)}|${hover ?? ''}|${cellX},${cellY}`;
+    if (!this.userInteracted) this.fitAt = `${Math.round(x)},${Math.round(y)}`;
+    const key = `${k.toFixed(3)}|${hover ?? ''}|${cellX},${cellY}|${this.fitAt}`;
     if (this.labelKey === key && !this.travel) return false;
     if (this.labelKey && now - this.placedAt < PLACE_MS) return true;
     this.labelKey = key;
@@ -1114,7 +1130,9 @@ export class GraphCanvas {
         const text = this.truncate(font, head, compact ? 170 : 240);
         const w = Math.max(this.textWidth(font, text), sub ? this.textWidth(META_FONT, sub) : 0);
         const box = placeTheme(grid, island, w, Math.round(size * 1.25) + (sub ? 16 : 0), others, within);
-        if (!box) continue;
+        // Half a name says less than none.
+        const { x, y } = this.transform;
+        if (!box || (within && (box.x0 < -x || box.x1 > this.width - x || box.y0 < -y || box.y1 > this.height - y))) continue;
         grid.add({ x0: box.x0 - 6, y0: box.y0 - 4, x1: box.x1 + 6, y1: box.y1 + 4 });
         this.themes.push({ id, head: text, sub, size, color: cluster.color, box });
         break;
@@ -1205,7 +1223,10 @@ export class GraphCanvas {
     const { x, y } = this.transform;
     const hover = this.hoverId ?? this.externalNodeId;
     const focus = hover != null ? (this.nodeById.get(hover)?.cluster_id ?? null) : (this.hoverClusterId ?? this.externalClusterId);
+    // A topic is named as soon as its first repository is there.
+    const present = this.hidden.size ? new Set(this.nodes.filter((n) => this.view.visible.has(n.id) && !this.hidden.has(n.id)).map((n) => n.cluster_id)) : null;
     for (const t of this.themes) {
+      if (present && !present.has(t.id)) continue;
       const { x0, y0, x1, y1 } = t.box;
       if (y0 + y > this.height || y1 + y < 0 || x0 + x > this.width || x1 + x < 0) continue;
       const rows: TextRow[] = [{ text: t.head, font: `600 ${t.size}px ${FONT}`, color: readableInk(t.color, this.isDark), y: t.size }];
@@ -1296,7 +1317,9 @@ export class GraphCanvas {
     const { ctx } = this;
     const { k, x, y } = this.transform;
     const { selectedId, visible } = this.view;
-    const r = this.screenRadius(n);
+    if (n.fade <= 0) return;
+    // Coming onto the map, an avatar grows into its place.
+    const r = this.screenRadius(n) * (this.hidden.size ? 0.4 + 0.6 * n.fade : 1);
     const cx = n.px * k + x;
     const cy = n.py * k + y;
     if (cx + r < 0 || cx - r > this.width || cy + r < 0 || cy - r > this.height) return;
@@ -1422,6 +1445,21 @@ export class GraphCanvas {
       // Decoded off the main thread, so the first draw does not stall a frame.
       img.decode().then(() => done(true), () => done(false));
     }
+  }
+
+  /** Use another map's avatars instead of loading them again. */
+  borrowAvatars(from: GraphCanvas): void {
+    this.images = new Map(from.images);
+    this.sprites = new Map(from.sprites);
+    this.badges = new Map(from.badges);
+    this.requestDraw();
+  }
+
+  /** Resolves once the avatars are in and nothing moves, or after `limit` ms. */
+  async settled(limit = 5000): Promise<void> {
+    const until = performance.now() + limit;
+    do await new Promise((resolve) => window.setTimeout(resolve, 60));
+    while ((this.frame || this.imageInFlight || this.imageQueue.length) && performance.now() < until);
   }
 
   /** The current view as a PNG on the page's background. */

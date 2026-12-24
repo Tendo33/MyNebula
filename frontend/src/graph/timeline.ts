@@ -2,6 +2,7 @@ import { html, type Raw } from '../html';
 import { getLang, t } from '../i18n';
 import { icon } from '../icons';
 import type { TimelinePoint } from '../types';
+import { barIndexAt, timelineYears } from './timelineMath';
 
 const BAR_MIN = 4;
 const BAR_MAX = 48;
@@ -17,10 +18,32 @@ const step = (by: -1 | 1, disabled: boolean): Raw => {
   return html`<button type="button" class="btn btn-ghost btn-icon btn-sm" data-act="timeline-step" data-id="${by}" aria-label="${label}" title="${label}" ${disabled ? html`disabled` : ''}>${icon(by < 0 ? 'chevronLeft' : 'chevronRight')}</button>`;
 };
 
+/** Below this share of the row a year has no room for four digits, then for two. */
+const FULL_YEAR = 0.15;
+const SHORT_YEAR = 0.07;
+
+/** One tap for a whole year: a month is a few pixels wide, a year is not. */
+const yearRow = (points: TimelinePoint[], range: [number, number] | null): Raw =>
+  html`<div class="timeline-years tabular" role="group" aria-label="${t('graph.timeline_years')}">
+    ${timelineYears(points).map(({ year, range: [from, to] }) => {
+      const months = to - from + 1;
+      const share = months / points.length;
+      const count = points.slice(from, to + 1).reduce((sum, p) => sum + p.count, 0);
+      const label = `${year}: ${t('search.repo_count', { count })}`;
+      return html`<button type="button" class="timeline-year" data-act="timeline-year" data-id="${year}" style="flex-grow:${months}"
+        aria-pressed="${range?.[0] === from && range[1] === to}" aria-label="${label}" title="${label}">${share >= FULL_YEAR ? year : share >= SHORT_YEAR ? `’${year.slice(2)}` : ''}</button>`;
+    })}
+  </div>`;
+
+/**
+ * The same height with and without a range: pressing a bar redraws this, and a finger that lifts over a row that has
+ * moved clicks whatever is there now.
+ */
 export const renderTimeline = (points: TimelinePoint[], range: [number, number] | null): Raw => {
   if (!points.length) return html``;
   const max = Math.max(...points.map((p) => p.count), 1);
   const inRange = (i: number) => !range || (i >= range[0] && i <= range[1]);
+  const [from, to] = range ?? [0, points.length - 1];
   return html`<section class="rail-section timeline">
     <div class="rail-section-head">
       <h2>${t('graph.timeline')}</h2>
@@ -41,19 +64,15 @@ export const renderTimeline = (points: TimelinePoint[], range: [number, number] 
         </button>`,
       )}
     </div>
-    <div class="timeline-axis tabular"><span>${monthLabel(points[0].date)}</span><span>${monthLabel(points[points.length - 1].date)}</span></div>
-    ${range
-      ? html`<div class="timeline-summary small">
-          ${step(-1, range[0] === 0)}
-          <span class="timeline-range">
-            <span class="muted">${range[0] === range[1] ? monthLabel(points[range[0]].date) : `${monthLabel(points[range[0]].date)} — ${monthLabel(points[range[1]].date)}`}</span>
-            <strong>${t('search.repo_count', {
-              count: points.slice(range[0], range[1] + 1).reduce((sum, p) => sum + p.count, 0),
-            })}</strong>
-          </span>
-          ${step(1, range[1] === points.length - 1)}
-        </div>`
-      : ''}
+    ${yearRow(points, range)}
+    <div class="timeline-summary small">
+      ${step(-1, from === 0)}
+      <span class="timeline-range">
+        <span class="muted">${from === to ? monthLabel(points[from].date) : `${monthLabel(points[from].date)} — ${monthLabel(points[to].date)}`}</span>
+        <strong>${t('search.repo_count', { count: points.slice(from, to + 1).reduce((sum, p) => sum + p.count, 0) })}</strong>
+      </span>
+      ${step(1, to === points.length - 1)}
+    </div>
   </section>`;
 };
 
@@ -68,26 +87,24 @@ export const attachTimelineBrush = (
   preview: (range: [number, number]) => void,
   commit: (range: [number, number] | null) => void,
 ): (() => void) => {
-  let drag: { handle: 'start' | 'end' | 'range'; offset: number; range: [number, number]; container: HTMLElement; startIndex: number; moved: boolean; toggleOff: boolean } | null = null;
+  let drag: { handle: 'start' | 'end' | 'range'; offset: number; range: [number, number]; startIndex: number; moved: boolean; toggleOff: boolean } | null = null;
 
-  const indexAt = (container: HTMLElement, clientX: number) => {
-    const rect = container.getBoundingClientRect();
-    const count = getPoints().length;
-    return Math.max(0, Math.min(count - 1, Math.floor(((clientX - rect.left) / rect.width) * count)));
-  };
+  // Each preview redraws the bars, so look them up again instead of holding on to detached ones.
+  const indexAt = (clientX: number) =>
+    barIndexAt([...root.querySelectorAll('[data-timeline] .timeline-bar')].map((bar) => bar.getBoundingClientRect()), clientX);
 
   const onDown = (event: PointerEvent) => {
     const container = (event.target as HTMLElement).closest<HTMLElement>('[data-timeline]');
     if (!container || !root.contains(container)) return;
     event.preventDefault();
-    const index = indexAt(container, event.clientX);
+    const index = indexAt(event.clientX);
     const current = getRange();
     const toggleOff = Boolean(current && current[0] === index && current[1] === index);
-    if (current && index === current[0]) drag = { handle: 'start', offset: 0, range: current, container, startIndex: index, moved: false, toggleOff };
-    else if (current && index === current[1]) drag = { handle: 'end', offset: 0, range: current, container, startIndex: index, moved: false, toggleOff };
+    if (current && index === current[0]) drag = { handle: 'start', offset: 0, range: current, startIndex: index, moved: false, toggleOff };
+    else if (current && index === current[1]) drag = { handle: 'end', offset: 0, range: current, startIndex: index, moved: false, toggleOff };
     else if (current && index > current[0] && index < current[1]) {
-      drag = { handle: 'range', offset: index - current[0], range: current, container, startIndex: index, moved: false, toggleOff: false };
-    } else drag = { handle: 'end', offset: 0, range: [index, index], container, startIndex: index, moved: false, toggleOff: false };
+      drag = { handle: 'range', offset: index - current[0], range: current, startIndex: index, moved: false, toggleOff: false };
+    } else drag = { handle: 'end', offset: 0, range: [index, index], startIndex: index, moved: false, toggleOff: false };
     preview(drag.range);
     window.addEventListener('pointermove', onMove);
     window.addEventListener('pointerup', onUp);
@@ -96,7 +113,7 @@ export const attachTimelineBrush = (
 
   const onMove = (event: PointerEvent) => {
     if (!drag) return;
-    const index = indexAt(drag.container, event.clientX);
+    const index = indexAt(event.clientX);
     if (index !== drag.startIndex) drag.moved = true;
     const [start, end] = drag.range;
     const last = getPoints().length - 1;
@@ -115,8 +132,9 @@ export const attachTimelineBrush = (
     window.removeEventListener('pointerup', onUp);
     window.removeEventListener('pointercancel', onUp);
     if (!drag) return;
-    if (!drag.moved && drag.toggleOff) {
-      commit(null);
+    if (!drag.moved) {
+      // A press that never moved is about that one month, whatever range it lands in.
+      commit(drag.toggleOff ? null : [drag.startIndex, drag.startIndex]);
       drag = null;
       return;
     }
