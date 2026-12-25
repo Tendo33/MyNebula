@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.12.0] - 2026-12-25
+
 ### Added
 - **Recap**: a new tab that replays how the map grew, star by star, with a scrubber to stop at any month. For everything or a single year it shows the leading topic of each year, how interests moved between topics, where each topic began, and old stars worth another look because they sit next to something you starred lately. “Save image” makes a picture to share.
 - **Compare**: put up to four repositories side by side — what each is, the tags only it has, stars, last commit, language, topic — from “Compare” beside a repository's related list or “Compare top 3” in search results. The page has its own link to share.
